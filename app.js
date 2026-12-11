@@ -226,12 +226,12 @@ function cardHTML(c, idx, total) {
       <div class="c-pron ${pronMasked ? 'masked' : ''}">${esc(c.pron)}</div>
       <div class="c-mean">${esc(c.mean)}</div>
     </div>
+    <div class="result"></div>
     <div class="card-tools">
       <button class="tool" data-act="play"><span class="ico">🔊</span>듣기</button>
       <button class="tool" data-act="slow"><span class="ico">🐢</span>천천히</button>
       <button class="tool" data-act="mic"><span class="ico">🎤</span>말하기</button>
     </div>
-    <div class="result"></div>
     <div class="stamp got">암기!</div>
     <div class="stamp again">다시</div>`;
 }
@@ -367,7 +367,7 @@ function renderDone() {
         <div class="big">🗒️</div><h3>오답 노트 한 바퀴 끝!</h3>
         <p>카드로 봤으니 이제 시험으로 확인해요.</p>
         ${S.wrong.length ? '<button class="big-btn" id="wrongQuizBtn">😵 오답 테스트</button>' : ''}
-        <button class="big-btn ghost" id="redoBtn">카드 다시 보기</button>
+        <button class="big-btn ghost" id="redoBtn">🃏 카드 다시 보기</button>
       </div>`;
     const wb = $('#wrongQuizBtn');
     if (wb) wb.onclick = () => startQuiz({ title: '오답 테스트', mode: 'wrong', ids: shuffle(S.wrong).slice(0, 15), regen: () => ({ ids: shuffle(S.wrong).slice(0, 15) }) });
@@ -384,8 +384,7 @@ function renderDone() {
       <h3>Day ${day} 완료!</h3>
       <p>🔥 연속 ${streakCount()}일 · 오늘 ${todayXp()} XP<br>${allDone ? '28일 과정 끝! 테스트 탭과 3초 모의고사로 유지하세요.' : `다음은 Day ${next} · ${dayById(next).title}`}</p>
       ${!allDone && next !== day ? `<button class="big-btn" id="nextDayBtn">Day ${next} 하기</button>` : ''}
-      <button class="big-btn ghost" id="quizAgainBtn">📝 시험 다시 보기</button>
-      <button class="big-btn ghost" id="redoBtn">카드 다시 보기</button>
+      <div class="row-btns"><button class="big-btn ghost" id="quizAgainBtn">📝 시험 다시</button><button class="big-btn ghost" id="redoBtn">🃏 카드 다시</button></div>
     </div>` : `
     <div class="done-box">
       <div class="big">📝</div>
@@ -662,5 +661,5 @@ initQuiz();
 save();
 showView('learn');
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 }

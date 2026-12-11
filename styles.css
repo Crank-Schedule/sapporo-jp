@@ -431,7 +431,7 @@ main { flex: 1; overflow: hidden; position: relative; }
 }
 
 /* ── 넓은 화면 (폴드7 메인 화면 · 태블릿) ── */
-@media (min-width: 560px) {
+@media (min-width: 800px) {
   #app { max-width: 1040px; }
   .top { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 24px; row-gap: 10px; }
 
@@ -488,13 +488,12 @@ main { flex: 1; overflow: hidden; position: relative; }
 .done-box .big { font-size: 48px; }
 @media (min-width: 560px) {
   .wk-goal { display: block; margin-top: 2px; }
-  .stack.flow { align-self: start; }
   .deck-title { font-size: 18px; }
   .deck-sub { white-space: normal; }
 }
 
 /* ── 키 작은 화면 (폴드 메인 화면 + 브라우저 주소창) ── */
-@media (min-width: 560px) {
+@media (min-width: 800px) {
   .stack { min-height: 280px; }
 }
 @media (max-height: 700px) {
@@ -513,7 +512,7 @@ main { flex: 1; overflow: hidden; position: relative; }
   .day-chip { border-radius: 10px; font-size: 13px; }
   .tab { padding: 6px 0 8px; }
 }
-@media (min-width: 560px) {
+@media (min-width: 800px) {
   .top-row { flex: none; gap: 16px; }
   .top-sub { flex: 1; min-width: 0; }
 }
@@ -531,3 +530,51 @@ main { flex: 1; overflow: hidden; position: relative; }
   .fb-title { font-size: 16px; }
   .fb-kana { font-size: 16px; margin-top: 2px; }
 }
+
+/* ── 한 화면 맞춤: 학습 탭은 스크롤 없이 카드가 남은 높이를 채운다 ── */
+.top { padding: calc(14px + env(safe-area-inset-top)) var(--pad) 12px; }
+.stack { min-height: 220px; }
+.card { overflow: hidden; }
+.card-body { min-height: 0; }
+.result { min-height: 0; margin: 0 0 10px; }
+.result:empty { display: none; }
+.deck-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.deck-head { align-items: center; }
+#view-learn { gap: 10px; }
+@media (min-width: 800px) {
+  .stack { min-height: 260px; }
+  .deck-head { align-items: flex-start; }
+  .deck-title { white-space: normal; }
+}
+
+/* ── 중간 폭 (폴드7 메인 화면 560~799px): 넓은 한 칸 ── */
+@media (min-width: 560px) {
+  #app { max-width: none; }
+  .scene-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
+  .cheat-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  .q-opts { grid-template-columns: 1fr 1fr; }
+  .stat-grid.four { grid-template-columns: repeat(4, 1fr); }
+  .tab { flex-direction: row; justify-content: center; gap: 6px; font-size: 14px; }
+  .sheet { border-radius: 24px; margin-bottom: 24px; }
+  .overlay:not(#showOverlay) { align-items: center; }
+}
+@media (min-width: 560px) and (max-width: 799px) {
+  .day-strip { display: grid; grid-template-columns: repeat(14, 1fr); gap: 5px; }
+  .day-chip { width: auto; height: 34px; font-size: 13px; border-radius: 10px; }
+  .day-chip.wk { margin-left: 0; }
+  .card-body { gap: 10px; }
+}
+.c-pron.masked::after { white-space: nowrap; }
+
+/* 완료 화면: 카드 자리를 채우고, 넘치면 그 안에서만 스크롤 */
+.stack.flow { flex: 1; min-height: 0; overflow-y: auto; border-radius: 24px; }
+.stack.flow .done-box { min-height: 100%; gap: 10px; }
+.done-box .big-btn { max-width: 320px; }
+.done-box .row-btns { width: 100%; max-width: 320px; }
+.done-box .row-btns .big-btn { font-size: 15px; }
+@media (max-height: 700px) {
+  .done-box .big { font-size: 38px; }
+  .done-box h3 { font-size: 19px; }
+  .done-box p { font-size: 14px; }
+}
+@media (min-width: 800px) { .stack.flow { align-self: start; } }
