@@ -69,6 +69,7 @@
 
       <!-- 치트키 사전 -->
       <section class="view hidden" id="view-cheat">
+        <div id="travelBox"></div>
         <input class="search" id="cheatSearch" type="search" placeholder="검색 (한국어 / 일본어)">
         <div class="cat-row" id="cheatCats"></div>
         <div class="cheat-list" id="cheatList"></div>
@@ -109,12 +110,30 @@
     </div>
   </div>
 
+  <!-- 도구(글자표·호텔·알레르기·환율·점검) -->
+  <div class="overlay tool-ov hidden" id="toolOverlay">
+    <div class="tool-sheet">
+      <div class="tool-head"><b id="toolTitle"></b><button class="icon-btn" id="toolClose" aria-label="닫기">✕</button></div>
+      <div class="tool-body" id="toolBody"></div>
+    </div>
+  </div>
+
   <!-- 설정 -->
   <div class="overlay hidden" id="settingsOverlay">
     <div class="sheet">
       <h2>설정</h2>
       <label class="field">출국일
         <input type="date" id="tripDate">
+      </label>
+      <label class="field">귀국일
+        <input type="date" id="returnDate">
+      </label>
+      <label class="field">여행 모드 <small>(치트키 탭이 첫 화면 + 여행 도구)</small>
+        <select id="travelMode">
+          <option value="auto">자동 (출국일~귀국일)</option>
+          <option value="on">항상 켜기</option>
+          <option value="off">끄기</option>
+        </select>
       </label>
       <label class="field">듣기 속도 <span id="rateVal"></span>
         <input type="range" id="ttsRate" min="0.5" max="1.2" step="0.05">
@@ -141,6 +160,7 @@
 
   <script src="data.js"></script>
   <script src="quiz.js"></script>
+  <script src="tools.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -62,12 +62,68 @@ function chunks(kana) {
   return out;
 }
 
+/* ───────────── 글자 · 금액 카드 ───────────── */
+const toKata = (h) => h.replace(/[\u3041-\u3096]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 0x60));
+let _kana = null;
+function kanaCards() {
+  if (_kana) return _kana;
+  _kana = {};
+  Object.entries(KANA_SETS).forEach(([set, def]) => def.rows.forEach((row) => row.forEach((cell) => {
+    if (!cell) return;
+    [['h', cell[0]], ['k', toKata(cell[0])]].forEach(([script, ch]) => {
+      const id = `k:${ch}`;
+      _kana[id] = { id, jp: ch, kana: ch, pron: cell[1], mean: cell[1], kanaItem: true, script, set };
+    });
+  })));
+  return _kana;
+}
+const KANA_DIGIT = ['', 'いち', 'に', 'さん', 'よん', 'ご', 'ろく', 'なな', 'はち', 'きゅう'];
+const KANA_HUND = ['', 'ひゃく', 'にひゃく', 'さんびゃく', 'よんひゃく', 'ごひゃく', 'ろっぴゃく', 'ななひゃく', 'はっぴゃく', 'きゅうひゃく'];
+const KANA_THOU = ['', 'せん', 'にせん', 'さんぜん', 'よんせん', 'ごせん', 'ろくせん', 'ななせん', 'はっせん', 'きゅうせん'];
+function yenKana(n) {
+  const man = Math.floor(n / 10000), th = Math.floor(n / 1000) % 10, hu = Math.floor(n / 100) % 10, te = Math.floor(n / 10) % 10, on = n % 10;
+  let s = '';
+  if (man) s += KANA_DIGIT[man] + 'まん';
+  s += KANA_THOU[th] + KANA_HUND[hu];
+  if (te) s += (te === 1 ? '' : KANA_DIGIT[te]) + 'じゅう';
+  if (on) s += on === 4 ? 'よ' : KANA_DIGIT[on];
+  return s + 'えん';
+}
+const PRICE_LEVELS = {
+  easy: { name: '쉬움 · 100~990엔', gen: () => (10 + Math.floor(Math.random() * 90)) * 10 },
+  mid: { name: '보통 · 1,000~9,990엔', gen: () => (100 + Math.floor(Math.random() * 900)) * 10 },
+  hard: { name: '어려움 · 1만~5만 엔', gen: () => (100 + Math.floor(Math.random() * 400)) * 100 + (Math.random() < 0.5 ? 0 : 50) },
+};
+const newPriceId = (level) => `p:${level}:${PRICE_LEVELS[level].gen()}`;
+function getCard(id) {
+  if (id.startsWith('k:')) return kanaCards()[id];
+  if (id.startsWith('p:')) {
+    const [, level, n] = id.split(':'), v = Number(n);
+    return { id, jp: `${v}円`, kana: yenKana(v), pron: '', mean: `${v.toLocaleString()}엔`, price: v, level };
+  }
+  return CARDS[id];
+}
+function kanaOthers(card, key, n) {
+  const all = Object.values(kanaCards()).filter((c) => c.script === card.script && c.id !== card.id && c[key] !== card[key]);
+  const grp = KANA_CONFUSE.find((g) => g.includes(card.jp));
+  const conf = grp ? all.filter((c) => grp.includes(c.jp)) : [];
+  const same = shuffle(all.filter((c) => c.set === card.set));
+  const seen = new Set([card[key]]), out = [];
+  for (const c of [...shuffle(conf), ...same, ...shuffle(all)]) {
+    if (!seen.has(c[key])) { seen.add(c[key]); out.push(c[key]); }
+    if (out.length >= n) break;
+  }
+  return out;
+}
+
 /* ───────────── 문제 만들기 ───────────── */
 // 시험용 뜻: 괄호 속 힌트(예: "(~쿠다사이)")는 정답을 흘리니 뺀다
 const qm = (c) => c.mean.replace(/\s*\([^)]*\)/g, '').trim();
+// 문제에 보여줄 글자: 메뉴판은 실제 표기(한자·가타카나), 문장은 가나
+const face = (c) => (c.menu ? c.jp : c.kana);
 function pickOthers(card, key, n) {
-  const val = (c) => (key === 'mean' ? qm(c) : c[key]);
-  const pool = shuffle(Object.values(CARDS).filter((c) => c.id !== card.id && !c.extra && val(c) !== val(card)));
+  const val = (c) => (key === 'mean' ? qm(c) : key === 'face' ? face(c) : c[key]);
+  const pool = shuffle(Object.values(CARDS).filter((c) => c.id !== card.id && !c.extra && !!c.menu === !!card.menu && val(c) !== val(card)));
   const same = pool.filter((c) => c.cat === card.cat && c.clerk === card.clerk);
   const seen = new Set([val(card)]), out = [];
   for (const c of [...same, ...pool]) {
@@ -78,6 +134,9 @@ function pickOthers(card, key, n) {
 }
 const canSpeakQ = () => !!SR && S.speakQ !== false && Date.now() > (S.speakOffUntil || 0);
 function typesFor(card) {
+  if (card.kanaItem) return ['kread', 'kread', 'kpick', 'klisten'];
+  if (card.price) return ['price'];
+  if (card.menu) return ['meaning', 'pron', 'reverse', 'listen'];
   if (card.clerk) return ['meaning', 'listen', 'listen', 'reverse']; // 점원 말은 알아듣기 위주
   const t = ['meaning', 'reverse', 'listen', 'pron'];
   if (chunks(card.kana).length >= 3) t.push('build', 'build');
@@ -85,7 +144,7 @@ function typesFor(card) {
   return t;
 }
 function makeItem(id, avoid) {
-  let ts = typesFor(CARDS[id]);
+  let ts = typesFor(getCard(id));
   if (ts.some((t) => t !== avoid)) ts = ts.filter((t) => t !== avoid);
   return { id, type: ts[Math.floor(Math.random() * ts.length)] };
 }
@@ -115,10 +174,11 @@ let Q = null;
 const PRAISE = ['정답!', '좋아요!', '완벽해요!', '그거예요!', 'すごい!', 'いいね!'];
 
 function startQuiz(args) {
-  const { ids, perCard = 1, extra = [] } = args;
-  let items = [];
+  const { ids = [], perCard = 1, extra = [] } = args;
+  let items = (args.items || []).slice();
   ids.forEach((id) => { const a = makeItem(id); items.push(a); if (perCard > 1) items.push(makeItem(id, a.type)); });
   extra.forEach((id) => items.push(makeItem(id)));
+  (args.extraItems || []).forEach((it) => items.push(it));
   items = shuffle(items);
   for (let i = 1; i < items.length; i++) {           // 같은 문장 연달아 나오지 않게
     if (items[i].id === items[i - 1].id) {
@@ -146,7 +206,7 @@ const promptAudio = (c) => `<button class="q-audio" data-say>🔊</button><butto
 function renderQ() {
   stopListen();
   if (Q.i >= Q.items.length) return finishQuiz();
-  const it = Q.items[Q.i], c = CARDS[it.id];
+  const it = Q.items[Q.i], c = getCard(it.id);
   Q.answered = false; Q.sel = []; Q.tries = 0;
   $('#qProg').style.width = `${(Q.done / Q.total) * 100}%`;
   $('#qCombo').textContent = Q.combo >= 2 ? `🔥 ${Q.combo}` : '';
@@ -157,7 +217,7 @@ function renderQ() {
 
   if (it.type === 'meaning') {
     h += `<div class="q-label">이 말의 뜻은?</div>
-      <div class="q-prompt"><div class="q-kana jp">${esc(c.kana)}</div>${c.jp !== c.kana ? `<div class="q-jp jp">${esc(c.jp)}</div>` : ''}
+      <div class="q-prompt"><div class="q-kana jp">${esc(face(c))}</div>${!c.menu && c.jp !== c.kana ? `<div class="q-jp jp">${esc(c.jp)}</div>` : ''}
       <div class="q-audios">${promptAudio(c)}</div></div>`;
     answer = qm(c); opts = shuffle([qm(c), ...pickOthers(c, 'mean', 3)]); autoSay = true;
   } else if (it.type === 'listen') {
@@ -167,14 +227,14 @@ function renderQ() {
   } else if (it.type === 'reverse') {
     h += `<div class="q-label">일본어로 고르세요</div>
       <div class="q-prompt"><div class="q-ko">${esc(qm(c))}</div></div>`;
-    answer = c.kana; opts = shuffle([c.kana, ...pickOthers(c, 'kana', 3)]);
+    answer = face(c); opts = shuffle([face(c), ...pickOthers(c, 'face', 3)]);
   } else if (it.type === 'pron') {
-    h += `<div class="q-label">어떻게 읽을까요? <small>(히라가나 읽기)</small></div>
-      <div class="q-prompt"><div class="q-kana jp">${esc(c.kana)}</div></div>`;
+    h += `<div class="q-label">어떻게 읽을까요? <small>(${c.menu ? '메뉴판·간판' : '히라가나'} 읽기)</small></div>
+      <div class="q-prompt"><div class="q-kana jp">${esc(face(c))}</div></div>`;
     answer = c.pron; opts = shuffle([c.pron, ...pickOthers(c, 'pron', 3)]);
   } else if (it.type === 'build') {
     const ans = chunks(c.kana);
-    const others = shuffle(Object.values(CARDS).filter((x) => x.id !== c.id && !x.extra).flatMap((x) => chunks(x.kana)))
+    const others = shuffle(Object.values(CARDS).filter((x) => x.id !== c.id && !x.extra && !x.menu).flatMap((x) => chunks(x.kana)))
       .filter((t, k, a) => !ans.includes(t) && a.indexOf(t) === k).slice(0, 2);
     Q.bank = shuffle([...ans, ...others]); Q.ans = ans.join('');
     h += `<div class="q-label">문장을 완성하세요</div>
@@ -182,6 +242,26 @@ function renderQ() {
       <div class="build-ans" id="bAns"></div>
       <div class="build-bank" id="bBank">${Q.bank.map((t, k) => `<button class="tile jp" data-k="${k}">${esc(t)}</button>`).join('')}</div>`;
     foot.innerHTML = '<button class="big-btn" id="qCheck" disabled>확인</button>';
+  } else if (it.type === 'kread') {
+    h += `<div class="q-label">이 글자는 어떻게 읽어요?</div>
+      <div class="q-prompt"><div class="q-char jp">${esc(c.jp)}</div><div class="q-audios">${promptAudio(c)}</div></div>`;
+    answer = c.pron; opts = shuffle([c.pron, ...kanaOthers(c, 'pron', 3)]);
+  } else if (it.type === 'kpick') {
+    h += `<div class="q-label">이 소리는 어느 글자? <small>(${c.script === 'h' ? '히라가나' : '가타카나'})</small></div>
+      <div class="q-prompt"><div class="q-char">${esc(c.pron)}</div></div>`;
+    answer = c.jp; opts = shuffle([c.jp, ...kanaOthers(c, 'jp', 3)]);
+  } else if (it.type === 'klisten') {
+    h += `<div class="q-label">듣고 글자를 고르세요 <small>(${c.script === 'h' ? '히라가나' : '가타카나'})</small></div>
+      <div class="q-prompt"><button class="q-audio big" data-say>🔊</button></div>`;
+    answer = c.jp; opts = shuffle([c.jp, ...kanaOthers(c, 'jp', 3)]); autoSay = true;
+  } else if (it.type === 'price') {
+    Q.input = '';
+    h += `<div class="q-label">금액을 듣고 숫자로 입력하세요</div>
+      <div class="q-prompt"><div class="q-audios"><button class="q-audio big" data-say>🔊</button></div><button class="q-audio slow" data-slow>🐢 천천히</button></div>
+      <div class="price-display"><span id="pDisp">0</span><small>円</small></div>
+      <div class="keypad" id="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', '⌫'].map((k) => `<button class="key" data-k="${k}">${k}</button>`).join('')}</div>`;
+    foot.innerHTML = '<button class="big-btn" id="qCheck" disabled>확인</button>';
+    autoSay = true;
   } else if (it.type === 'speak') {
     h += `<div class="q-label">일본어로 말해 보세요</div>
       <div class="q-prompt"><div class="q-ko">${esc(qm(c))}</div>
@@ -190,7 +270,7 @@ function renderQ() {
     foot.innerHTML = '<button class="big-btn ghost" id="qSkipSpeak">지금은 말할 수 없어요 (15분)</button>';
   }
 
-  if (opts) h += `<div class="q-opts">${opts.map((o) => `<button class="q-opt ${it.type === 'reverse' ? 'jp' : ''}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+  if (opts) h += `<div class="q-opts">${opts.map((o) => `<button class="q-opt ${['reverse', 'kpick', 'klisten'].includes(it.type) ? 'jp' : ''} ${['kpick', 'klisten'].includes(it.type) ? 'kana-opt' : ''}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
   const body = $('#qBody');
   body.innerHTML = h;
   body.scrollTop = 0;
@@ -217,6 +297,19 @@ function renderQ() {
     bank.onclick = (e) => { const t = e.target.closest('.tile'); if (!t || Q.answered || t.classList.contains('used')) return; Q.sel.push(Number(t.dataset.k)); draw(); };
     ansEl.onclick = (e) => { const t = e.target.closest('.tile'); if (!t || Q.answered) return; Q.sel = Q.sel.filter((k) => k !== Number(t.dataset.k)); draw(); };
     check.onclick = () => { if (!Q.answered) showResult(Q.sel.map((k) => Q.bank[k]).join('') === Q.ans); };
+  }
+
+  if (it.type === 'price') {
+    const disp = $('#pDisp'), check = $('#qCheck');
+    $('#keypad').onclick = (e) => {
+      const k = e.target.closest('.key'); if (!k || Q.answered) return;
+      const v = k.dataset.k;
+      if (v === '⌫') Q.input = Q.input.slice(0, -1);
+      else if (Q.input.length < 6 && !(Q.input === '' && v.startsWith('0'))) Q.input += v;
+      disp.textContent = Q.input ? Number(Q.input).toLocaleString() : '0';
+      check.disabled = !Q.input;
+    };
+    check.onclick = () => { if (!Q.answered) showResult(Number(Q.input) === c.price); };
   }
 
   if (it.type === 'speak') {
@@ -248,7 +341,7 @@ function renderQ() {
 
 function showResult(ok) {
   Q.answered = true;
-  const it = Q.items[Q.i], c = CARDS[it.id];
+  const it = Q.items[Q.i], c = getCard(it.id);
   feedbackFx(ok);
   let gain = 0;
   if (ok) {
@@ -259,7 +352,8 @@ function showResult(ok) {
     Q.xp += gain;
   } else {
     Q.combo = 0; Q.wrongIds.add(it.id);
-    Q.items.push(Object.assign(makeItem(it.id, it.type), { retry: true })); // 끝에서 다른 형식으로 다시
+    const again = c.price ? { id: newPriceId(c.level), type: 'price' } : makeItem(it.id, it.type);
+    Q.items.push(Object.assign(again, { retry: true })); // 끝에서 다른 형식(금액은 새 숫자)으로 다시
   }
   $('#qProg').style.width = `${(Q.done / Q.total) * 100}%`;
   $('#qCombo').textContent = Q.combo >= 2 ? `🔥 ${Q.combo}` : '';
@@ -268,8 +362,8 @@ function showResult(ok) {
   foot.innerHTML = `
     <div class="fb">
       <div class="fb-title">${ok ? `✅ ${PRAISE[Math.floor(Math.random() * PRAISE.length)]} <small>+${gain} XP${Q.combo >= 5 && Q.combo % 5 === 0 ? ' 콤보 보너스!' : ''}</small>` : '❌ 정답은'}</div>
-      <div class="fb-kana jp">${esc(c.kana)}</div>
-      <div class="fb-sub">${esc(c.pron)} · ${esc(c.mean)}</div>
+      <div class="fb-kana jp">${esc(c.menu ? `${c.jp}（${c.kana}）` : c.price ? `${c.mean} · ${c.kana}` : c.kana)}</div>
+      <div class="fb-sub">${esc(c.kanaItem ? `${c.pron} · ${c.script === 'h' ? '히라가나' : '가타카나'}` : [c.pron, c.price ? '' : c.mean].filter(Boolean).join(' · '))}</div>
     </div>
     <button class="big-btn ${ok ? 'got' : 'again-solid'}" id="qNext">계속</button>`;
   speak(ttsText(c));
@@ -279,7 +373,12 @@ function showResult(ok) {
 
 function finishQuiz() {
   const ids = [...new Set(Q.items.map((x) => x.id))];
-  ids.forEach((id) => srsMark(id, !Q.wrongIds.has(id)));
+  if (!S.kana) S.kana = {};
+  ids.forEach((id) => {
+    const ok = !Q.wrongIds.has(id);
+    if (CARDS[id]) srsMark(id, ok);
+    else if (id.startsWith('k:')) { const r = S.kana[id] || { ok: 0, ng: 0 }; ok ? r.ok++ : r.ng++; S.kana[id] = r; }
+  });
   if (Q.args.mode === 'wrong') S.wrong = S.wrong.filter((id) => Q.wrongIds.has(id) || !ids.includes(id));
   addXp(Q.xp);
   markStudiedToday();
@@ -301,7 +400,7 @@ function finishQuiz() {
         <div class="stat"><b>${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}</b><span>걸린 시간</span></div>
       </div>
       <p class="goal-line">오늘 ${todayXp()} / ${DAILY_GOAL} XP ${todayXp() >= DAILY_GOAL ? '· 🎯 목표 달성!' : ''} · 🔥 ${streakCount()}일 연속</p>
-      ${missed.length ? `<div class="missed"><div class="sec-title">틀렸던 문장 (복습 상자 1단계로)</div>${missed.map((id) => `<div class="missed-row"><span class="jp">${esc(CARDS[id].kana)}</span><small>${esc(CARDS[id].mean)}</small></div>`).join('')}</div>` : '<p class="goal-line">한 문장도 안 틀렸어요 👏</p>'}
+      ${missed.length ? `<div class="missed"><div class="sec-title">틀렸던 문제</div>${missed.map((id) => { const m = getCard(id); return `<div class="missed-row"><span class="jp">${esc(m.menu ? m.jp : m.price ? m.mean : m.kana)}</span><small>${esc(m.price ? m.kana : m.mean)}</small></div>`; }).join('')}</div>` : '<p class="goal-line">한 문장도 안 틀렸어요 👏</p>'}
     </div>`;
   const foot = $('#qFoot');
   foot.className = 'q-foot';
@@ -314,7 +413,7 @@ function finishQuiz() {
 /* ───────────── 테스트 탭 ───────────── */
 function renderTest() {
   const view = $('#view-test');
-  const learned = learnedIds().length, total = Object.values(CARDS).filter((c) => !c.extra).length;
+  const learned = learnedIds().filter((id) => !CARDS[id].menu).length, total = Object.values(CARDS).filter((c) => !c.extra && !c.menu).length;
   const due = dueIds().length, xp = todayXp();
   view.innerHTML = `
     <div class="stat-grid four">
@@ -323,6 +422,8 @@ function renderTest() {
       <div class="stat"><b>${learned}<small>/${total}</small></b><span>배운 문장</span></div>
       <div class="stat"><b>${masteredCount()}</b><span>🏅 마스터</span></div>
     </div>
+    <div id="trainerBox"></div>
+    <div class="sec-title test-sec">🧠 배운 문장 테스트</div>
     <div class="test-list">
       <button class="test-big primary" data-t="due" ${due ? '' : 'disabled'}>
         <span class="tb-ico">🔁</span><span><b>오늘의 복습 테스트</b><small>${due ? `복습할 때가 된 문장 ${due}개 · 맞히면 다음 복습이 1→2→4→7→15일 뒤로` : '오늘 복습할 문장 끝! 아래 랜덤 테스트로 더 해요'}</small></span>
@@ -353,9 +454,10 @@ function renderTest() {
   });
   view.querySelectorAll('[data-week]').forEach((b) => (b.onclick = () => {
     const w = b.dataset.week;
-    const pool = () => Object.values(CARDS).filter((c) => !c.extra && (w === 'all' || c.week === Number(w))).map((c) => c.id);
+    const pool = () => Object.values(CARDS).filter((c) => !c.extra && !c.menu && (w === 'all' || c.week === Number(w))).map((c) => c.id);
     go(w === 'all' ? '전체 시험' : `${w}주차 시험`, () => shuffle(pool()).slice(0, w === 'all' ? 15 : 12));
   }));
+  renderTrainer($('#trainerBox'));
 }
 
 function initQuiz() {

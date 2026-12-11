@@ -1,6 +1,6 @@
 // 오프라인 캐시: 앱 파일을 먼저 네트워크에서 받고, 실패하면 캐시 사용 (수정 즉시 반영)
-const CACHE = 'sapporo-jp-v4';
-const FILES = ['./', 'index.html', 'styles.css', 'data.js', 'quiz.js', 'app.js', 'manifest.webmanifest',
+const CACHE = 'sapporo-jp-v5';
+const FILES = ['./', 'index.html', 'styles.css', 'data.js', 'quiz.js', 'tools.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {

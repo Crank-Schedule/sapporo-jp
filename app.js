@@ -38,6 +38,10 @@ CURRICULUM.forEach((d) => d.cards.forEach((c, i) => {
   const id = `${d.day}-${i}`;
   CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: c[4] === 'c', day: d.day, week: d.week, cat: d.cat };
 }));
+MENU.forEach((c, i) => {
+  const id = `m-${i}`;
+  CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: false, cat: '메뉴판', sub: c[4], menu: true };
+});
 CHEAT_EXTRA.forEach((c, i) => {
   const id = `x-${i}`;
   CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: false, cat: c[4], extra: true };
@@ -149,7 +153,9 @@ function streakCount() {
 }
 function renderTop() {
   const diff = dayDiff(todayStr(), S.tripDate);
-  $('#ddayNum').textContent = diff > 0 ? `D-${diff}` : diff === 0 ? 'D-DAY ✈️' : `D+${-diff}`;
+  const trip = travelActive() && diff <= 0;
+  $('#ddayNum').textContent = trip ? `${1 - diff}일째` : diff > 0 ? `D-${diff}` : diff === 0 ? 'D-DAY ✈️' : `D+${-diff}`;
+  document.querySelector('.dday-label').textContent = trip ? '✈️ 삿포로' : '삿포로까지';
   $('#streak').textContent = `🔥 ${streakCount()}일`;
   const xp = todayXp();
   $('#xpChip').textContent = xp >= DAILY_GOAL ? `🎯 ${xp}` : `⚡ ${xp}/${DAILY_GOAL}`;
@@ -347,10 +353,12 @@ function startDayQuiz(day) {
   const d = dayById(day);
   const ids = (S.session && S.session.key === sessionKey(day) && S.session.ids) || deckIds(day);
   const pickExtra = () => shuffle(dueIds().filter((id) => !ids.includes(id))).slice(0, 4);
+  // Day 5(가격) 이후로는 매일 금액 듣기 2문제를 섞는다
+  const prices = () => (day >= 5 ? priceItems(day >= 12 ? 'mid' : 'easy', 2) : []);
   startQuiz({
     title: `Day ${day} 시험`,
-    ids, perCard: d.review ? 1 : 2, extra: pickExtra(),
-    regen: () => ({ extra: pickExtra() }),
+    ids, perCard: d.review ? 1 : 2, extra: pickExtra(), extraItems: prices(),
+    regen: () => ({ extra: pickExtra(), extraItems: prices() }),
     onFinish: () => { if (!S.completed[day]) S.completed[day] = todayStr(); save(); },
   });
 }
@@ -561,9 +569,10 @@ function renderRoleResult() {
 }
 
 /* ───────────── 치트키 사전 ───────────── */
-const CATS = ['전체', '기본', '식당', '이동', '편의점', '쇼핑', '숙소', '긴급'];
+const CATS = ['전체', '기본', '식당', '메뉴판', '이동', '편의점', '쇼핑', '숙소', '긴급'];
 let cheatCat = '전체';
 function renderCheat() {
+  renderTravelBox();
   $('#cheatCats').innerHTML = CATS.map((c) => `<button class="chip ${c === cheatCat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('');
   const q = $('#cheatSearch').value.trim();
   const nq = q ? norm(q) : '';
@@ -603,6 +612,7 @@ function showView(name) {
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === name));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('hidden', v.id !== `view-${name}`));
+  renderTop();
   if (name === 'learn') renderLearn();
   if (name === 'test') renderTest();
   if (name === 'role') renderRoleHome();
@@ -627,6 +637,8 @@ $('#hidePron').onchange = (e) => {
 
 function openSettings() {
   $('#tripDate').value = S.tripDate;
+  $('#returnDate').value = S.returnDate || addDays(S.tripDate, 6);
+  $('#travelMode').value = S.travelMode || 'auto';
   $('#ttsRate').value = S.ttsRate; $('#rateVal').textContent = `×${S.ttsRate}`;
   $('#theme').value = S.theme;
   $('#speakQ').checked = S.speakQ !== false;
@@ -644,6 +656,8 @@ $('#ddayBtn').onclick = openSettings;
 $('#settingsClose').onclick = () => $('#settingsOverlay').classList.add('hidden');
 $('#settingsOverlay').onclick = (e) => { if (e.target.id === 'settingsOverlay') e.target.classList.add('hidden'); };
 $('#tripDate').onchange = (e) => { if (e.target.value) { S.tripDate = e.target.value; save(); renderTop(); } };
+$('#returnDate').onchange = (e) => { S.returnDate = e.target.value || null; save(); renderTop(); };
+$('#travelMode').onchange = (e) => { S.travelMode = e.target.value; save(); renderTop(); };
 $('#ttsRate').oninput = (e) => { S.ttsRate = Number(e.target.value); $('#rateVal').textContent = `×${S.ttsRate}`; save(); };
 $('#theme').onchange = (e) => { S.theme = e.target.value; save(); applyTheme(); };
 ['speakQ', 'autoPlay', 'sound'].forEach((k) => { $('#' + k).onchange = (e) => { S[k] = e.target.checked; if (k === 'speakQ') S.speakOffUntil = 0; save(); }; });
@@ -659,7 +673,9 @@ $('#resetBtn').onclick = () => {
 applyTheme();
 initQuiz();
 save();
-showView('learn');
+$('#toolClose').onclick = closeTool;
+$('#toolOverlay').onclick = (e) => { if (e.target.id === 'toolOverlay') closeTool(); };
+showView(travelActive() ? 'cheat' : 'learn');
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 }
