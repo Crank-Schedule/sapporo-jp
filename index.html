@@ -26,15 +26,17 @@
           <button class="icon-btn" id="settingsBtn" aria-label="설정">⚙️</button>
         </div>
       </div>
-      <div class="progress-row">
-        <div class="progress"><div class="progress-fill" id="progressFill"></div></div>
-        <span class="progress-text" id="progressText">0/5</span>
+      <div class="top-sub">
+        <div class="progress-row">
+          <div class="progress"><div class="progress-fill" id="progressFill"></div></div>
+          <span class="progress-text" id="progressText">0/5</span>
+        </div>
+        <label class="switch-row">
+          <input type="checkbox" id="hidePron">
+          <span class="switch"></span>
+          <span>발음 숨기기</span>
+        </label>
       </div>
-      <label class="switch-row">
-        <input type="checkbox" id="hidePron">
-        <span class="switch"></span>
-        <span>한국어 발음 숨기기 <small>(히라가나 읽기 연습)</small></span>
-      </label>
     </header>
 
     <main id="main">
@@ -48,8 +50,8 @@
             <div class="deck-sub" id="deckSub"></div>
           </div>
           <div class="deck-chips">
-            <button class="chip" id="dueBtn">🔁 복습 0</button>
-            <button class="chip" id="wrongBtn">📒 오답 0</button>
+            <button class="chip" id="dueBtn" title="오늘 복습 테스트">🔁 0</button>
+            <button class="chip" id="wrongBtn" title="오답 노트">📒 0</button>
           </div>
         </div>
         <div class="stack" id="stack"></div>

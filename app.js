@@ -190,11 +190,11 @@ function renderLearn() {
   const isWrong = S.selDay === 'wrong';
   const d = isWrong ? null : dayById(S.selDay);
   const w = d ? WEEK_INFO[d.week] : null;
-  $('#weekHead').innerHTML = d ? `<b>${d.week}주차 · ${w.name}</b><br>${w.goal}` : '<b>📒 오답 노트</b> — 왼쪽으로 넘긴 카드 모음';
+  $('#weekHead').innerHTML = d ? `<b>${d.week}주차 · ${w.name}</b><span class="wk-goal">${w.goal}</span>` : '<b>📒 오답 노트</b> — 왼쪽으로 넘긴 카드 모음';
   $('#deckTitle').textContent = d ? `Day ${d.day} · ${d.title}` : '오답 노트 복습';
-  $('#wrongBtn').textContent = `📒 오답 ${S.wrong.length}`;
+  $('#wrongBtn').textContent = `📒 ${S.wrong.length}`;
   $('#wrongBtn').classList.toggle('on', isWrong);
-  $('#dueBtn').textContent = `🔁 복습 ${dueIds().length}`;
+  $('#dueBtn').textContent = `🔁 ${dueIds().length}`;
   renderDayStrip();
 
   if (isWrong && !S.wrong.length) { S.session = null; renderEmpty('오답 노트가 비어 있어요', '카드를 왼쪽으로 넘기면 여기에 모여요.'); return; }
@@ -207,6 +207,7 @@ function renderLearn() {
 
 function renderEmpty(title, msg) {
   $('#deckSub').textContent = '';
+  $('#stack').classList.add('flow');
   $('#stack').innerHTML = `<div class="done-box"><div class="big">🗒️</div><h3>${title}</h3><p>${msg}</p></div>`;
   $('#swipeActions').classList.add('hidden');
   renderTop();
@@ -241,6 +242,7 @@ function renderStack() {
   if (!s.queue.length) return renderDone();
   $('#swipeActions').classList.remove('hidden');
   const done = s.total - s.queue.length;
+  stack.classList.remove('flow');
   stack.innerHTML = '';
   if (s.queue[1]) {
     const back = document.createElement('div');
@@ -330,7 +332,7 @@ function swipe(got) {
       if (!S.wrong.includes(id)) S.wrong.push(id);  // 오답 노트에 저장
     }
     save();
-    $('#wrongBtn').textContent = `📒 오답 ${S.wrong.length}`;
+    $('#wrongBtn').textContent = `📒 ${S.wrong.length}`;
     renderTop();
     renderStack();
   }, 220);
@@ -358,6 +360,7 @@ function renderDone() {
   const isWrong = S.selDay === 'wrong';
   renderTop();
   renderDayStrip();
+  $('#stack').classList.add('flow');
   if (isWrong) {
     $('#stack').innerHTML = `
       <div class="done-box">

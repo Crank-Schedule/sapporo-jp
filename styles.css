@@ -62,6 +62,7 @@ button { cursor: pointer; border: 0; background: none; }
 #app {
   max-width: 480px;
   margin: 0 auto;
+  height: 100vh;
   height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -430,15 +431,12 @@ main { flex: 1; overflow: hidden; position: relative; }
 }
 
 /* ── 넓은 화면 (폴드7 메인 화면 · 태블릿) ── */
-@media (min-width: 640px) {
+@media (min-width: 560px) {
   #app { max-width: 1040px; }
   .top { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 24px; row-gap: 10px; }
-  .top-row { flex: 1 1 100%; }
-  .progress-row { flex: 1; }
-  .switch-row { flex: none; }
 
   #view-learn {
-    display: grid; grid-template-columns: minmax(280px, 330px) 1fr; column-gap: 24px; row-gap: 12px;
+    display: grid; grid-template-columns: minmax(220px, 300px) 1fr; column-gap: 20px; row-gap: 12px;
     grid-template-rows: auto auto auto 1fr auto;
     grid-template-areas: 'week stack' 'days stack' 'deck stack' 'blank stack' 'blank actions';
   }
@@ -471,4 +469,65 @@ main { flex: 1; overflow: hidden; position: relative; }
   .show-jp { font-size: 56px; }
   .sheet { border-radius: 24px; margin-bottom: 24px; }
   .overlay:not(#showOverlay) { align-items: center; }
+}
+
+/* ── 잘림 방지 · 헤더 압축 (삼성 인터넷 폴드 대응) ── */
+.top { gap: 8px; padding-bottom: 10px; }
+.top-sub { display: flex; align-items: center; gap: 14px; }
+.top-sub .progress-row { flex: 1; min-width: 0; }
+.top-sub .switch-row { flex: none; font-size: 13px; gap: 8px; }
+.week-head b { display: block; }
+.wk-goal { display: none; }
+.deck-head { align-items: flex-start; }
+.deck-head > div:first-child { min-width: 0; }
+.deck-title { font-size: 17px; line-height: 1.35; }
+.deck-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 완료·빈 화면은 카드 자리에 갇히지 않고 아래로 늘어나며 스크롤된다 */
+.stack.flow { flex: none; min-height: 0; }
+.stack.flow .done-box { position: relative; inset: auto; padding: 28px 20px; }
+.done-box .big { font-size: 48px; }
+@media (min-width: 560px) {
+  .wk-goal { display: block; margin-top: 2px; }
+  .stack.flow { align-self: start; }
+  .deck-title { font-size: 18px; }
+  .deck-sub { white-space: normal; }
+}
+
+/* ── 키 작은 화면 (폴드 메인 화면 + 브라우저 주소창) ── */
+@media (min-width: 560px) {
+  .stack { min-height: 280px; }
+}
+@media (max-height: 700px) {
+  .stack { min-height: 250px; }
+  .card { padding: 14px; border-radius: 20px; }
+  .card-body { gap: 6px; }
+  .c-kana { font-size: 26px; }
+  .c-kana.long { font-size: 22px; }
+  .c-kana.xlong { font-size: 19px; }
+  .c-pron { font-size: 16px; min-height: 22px; }
+  .c-mean { font-size: 15px; }
+  .tool { padding: 8px 0; flex-direction: row; justify-content: center; gap: 6px; }
+  .tool .ico { font-size: 17px; }
+  .result { min-height: 20px; margin-top: 6px; }
+  .big-btn { padding: 11px 0; }
+  .day-chip { border-radius: 10px; font-size: 13px; }
+  .tab { padding: 6px 0 8px; }
+}
+@media (min-width: 560px) {
+  .top-row { flex: none; gap: 16px; }
+  .top-sub { flex: 1; min-width: 0; }
+}
+@media (max-height: 700px) {
+  .q-body { gap: 10px; padding: 12px 0 10px; }
+  .q-label { font-size: 17px; }
+  .q-prompt { padding: 12px; gap: 6px; border-radius: 16px; }
+  .q-kana { font-size: 24px; }
+  .q-ko { font-size: 19px; }
+  .q-audio { padding: 6px 12px; font-size: 16px; }
+  .q-audio.big { width: 72px; height: 72px; font-size: 30px; }
+  .q-opts { gap: 8px; }
+  .q-opt { padding: 10px 14px; font-size: 15px; }
+  .q-foot { padding-top: 10px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); gap: 8px; }
+  .fb-title { font-size: 16px; }
+  .fb-kana { font-size: 16px; margin-top: 2px; }
 }
