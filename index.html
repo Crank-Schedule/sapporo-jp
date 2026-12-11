@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>삿포로 생존 일본어</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="top">
+      <div class="top-row">
+        <button class="dday" id="ddayBtn" aria-label="출국일 설정">
+          <span class="dday-label">삿포로까지</span>
+          <span class="dday-num" id="ddayNum">D-30</span>
+        </button>
+        <div class="top-right">
+          <span class="streak" id="streak" title="연속 학습일">🔥 0일</span>
+          <button class="icon-btn" id="settingsBtn" aria-label="설정">⚙️</button>
+        </div>
+      </div>
+      <div class="progress-row">
+        <div class="progress"><div class="progress-fill" id="progressFill"></div></div>
+        <span class="progress-text" id="progressText">0/5</span>
+      </div>
+      <label class="switch-row">
+        <input type="checkbox" id="hidePron">
+        <span class="switch"></span>
+        <span>한국어 발음 숨기기 <small>(히라가나 읽기 연습)</small></span>
+      </label>
+    </header>
+
+    <main id="main">
+      <!-- 오늘의 학습 -->
+      <section class="view" id="view-learn">
+        <div class="week-head" id="weekHead"></div>
+        <div class="day-strip" id="dayStrip"></div>
+        <div class="deck-head">
+          <div>
+            <div class="deck-title" id="deckTitle"></div>
+            <div class="deck-sub" id="deckSub"></div>
+          </div>
+          <button class="chip" id="wrongBtn">📒 오답 0</button>
+        </div>
+        <div class="stack" id="stack"></div>
+        <div class="swipe-actions" id="swipeActions">
+          <button class="big-btn again" id="againBtn">← 다시 보기</button>
+          <button class="big-btn got" id="gotBtn">암기 완료 →</button>
+        </div>
+      </section>
+
+      <!-- 실전 롤플레잉 -->
+      <section class="view hidden" id="view-role"></section>
+
+      <!-- 치트키 사전 -->
+      <section class="view hidden" id="view-cheat">
+        <input class="search" id="cheatSearch" type="search" placeholder="검색 (한국어 / 일본어)">
+        <div class="cat-row" id="cheatCats"></div>
+        <div class="cheat-list" id="cheatList"></div>
+      </section>
+    </main>
+
+    <nav class="tabs">
+      <button class="tab active" data-view="learn"><span class="tab-ico">📖</span>오늘의 학습</button>
+      <button class="tab" data-view="role"><span class="tab-ico">🎙️</span>실전 롤플레잉</button>
+      <button class="tab" data-view="cheat"><span class="tab-ico">⚡</span>여행 치트키</button>
+    </nav>
+  </div>
+
+  <!-- 보여주기(전체화면) -->
+  <div class="overlay hidden" id="showOverlay">
+    <div class="show-card">
+      <div class="show-jp" id="showJp"></div>
+      <div class="show-kana" id="showKana"></div>
+      <div class="show-ko" id="showKo"></div>
+      <div class="show-actions">
+        <button class="big-btn" id="showSpeak">🔊 들려주기</button>
+        <button class="big-btn ghost" id="showClose">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 설정 -->
+  <div class="overlay hidden" id="settingsOverlay">
+    <div class="sheet">
+      <h2>설정</h2>
+      <label class="field">출국일
+        <input type="date" id="tripDate">
+      </label>
+      <label class="field">듣기 속도 <span id="rateVal"></span>
+        <input type="range" id="ttsRate" min="0.5" max="1.2" step="0.05">
+      </label>
+      <label class="field">화면 테마
+        <select id="theme">
+          <option value="auto">시스템 따라가기</option>
+          <option value="dark">다크</option>
+          <option value="light">라이트</option>
+        </select>
+      </label>
+      <div class="field-note" id="speechNote"></div>
+      <div class="sheet-actions">
+        <button class="big-btn ghost danger" id="resetBtn">진도 초기화</button>
+        <button class="big-btn" id="settingsClose">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "삿포로 생존 일본어",
+  "short_name": "삿포로 일본어",
+  "description": "4주 벼락치기 삿포로 여행 일본어 — 카드·롤플레잉·치트키",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
