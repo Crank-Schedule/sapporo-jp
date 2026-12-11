@@ -21,6 +21,7 @@
           <span class="dday-num" id="ddayNum">D-30</span>
         </button>
         <div class="top-right">
+          <span class="streak" id="xpChip" title="오늘 XP / 목표">⚡ 0</span>
           <span class="streak" id="streak" title="연속 학습일">🔥 0일</span>
           <button class="icon-btn" id="settingsBtn" aria-label="설정">⚙️</button>
         </div>
@@ -46,7 +47,10 @@
             <div class="deck-title" id="deckTitle"></div>
             <div class="deck-sub" id="deckSub"></div>
           </div>
-          <button class="chip" id="wrongBtn">📒 오답 0</button>
+          <div class="deck-chips">
+            <button class="chip" id="dueBtn">🔁 복습 0</button>
+            <button class="chip" id="wrongBtn">📒 오답 0</button>
+          </div>
         </div>
         <div class="stack" id="stack"></div>
         <div class="swipe-actions" id="swipeActions">
@@ -54,6 +58,9 @@
           <button class="big-btn got" id="gotBtn">암기 완료 →</button>
         </div>
       </section>
+
+      <!-- 테스트 -->
+      <section class="view hidden" id="view-test"></section>
 
       <!-- 실전 롤플레잉 -->
       <section class="view hidden" id="view-role"></section>
@@ -68,9 +75,23 @@
 
     <nav class="tabs">
       <button class="tab active" data-view="learn"><span class="tab-ico">📖</span>오늘의 학습</button>
-      <button class="tab" data-view="role"><span class="tab-ico">🎙️</span>실전 롤플레잉</button>
-      <button class="tab" data-view="cheat"><span class="tab-ico">⚡</span>여행 치트키</button>
+      <button class="tab" data-view="test"><span class="tab-ico">🧠</span>테스트</button>
+      <button class="tab" data-view="role"><span class="tab-ico">🎙️</span>롤플레잉</button>
+      <button class="tab" data-view="cheat"><span class="tab-ico">⚡</span>치트키</button>
     </nav>
+  </div>
+
+  <!-- 시험(전체화면) -->
+  <div class="quiz hidden" id="quiz">
+    <div class="quiz-inner">
+      <div class="q-top">
+        <button class="icon-btn" id="qClose" aria-label="그만하기">✕</button>
+        <div class="progress"><div class="progress-fill" id="qProg"></div></div>
+        <span class="q-combo" id="qCombo"></span>
+      </div>
+      <div class="q-body" id="qBody"></div>
+      <div class="q-foot" id="qFoot"></div>
+    </div>
   </div>
 
   <!-- 보여주기(전체화면) -->
@@ -103,6 +124,9 @@
           <option value="light">라이트</option>
         </select>
       </label>
+      <label class="switch-row"><input type="checkbox" id="speakQ"><span class="switch"></span><span>시험에 말하기 문제 넣기</span></label>
+      <label class="switch-row"><input type="checkbox" id="autoPlay"><span class="switch"></span><span>카드 넘기면 자동으로 듣기</span></label>
+      <label class="switch-row"><input type="checkbox" id="sound"><span class="switch"></span><span>정답·오답 효과음</span></label>
       <div class="field-note" id="speechNote"></div>
       <div class="sheet-actions">
         <button class="big-btn ghost danger" id="resetBtn">진도 초기화</button>
@@ -114,6 +138,7 @@
   <div class="toast hidden" id="toast"></div>
 
   <script src="data.js"></script>
+  <script src="quiz.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

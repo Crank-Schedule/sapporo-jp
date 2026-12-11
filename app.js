@@ -17,8 +17,15 @@ const defaults = () => ({
   completed: {},      // { day: 'YYYY-MM-DD' }
   activeDays: [],     // 학습 완료한 날짜들 (스트릭 계산)
   wrong: [],          // 오답 노트 카드 id
-  session: null,      // { key, queue, total }
+  session: null,      // { key, ids, queue, total }
   selDay: null,
+  srs: {},            // 간격 반복 { id: {box, due, ok, ng} }
+  xp: 0,
+  xpByDay: {},
+  speakQ: true,
+  autoPlay: false,
+  sound: true,
+  speakOffUntil: 0,
 });
 let S;
 try { S = Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY) || '{}')); }
@@ -144,6 +151,9 @@ function renderTop() {
   const diff = dayDiff(todayStr(), S.tripDate);
   $('#ddayNum').textContent = diff > 0 ? `D-${diff}` : diff === 0 ? 'D-DAY ✈️' : `D+${-diff}`;
   $('#streak').textContent = `🔥 ${streakCount()}일`;
+  const xp = todayXp();
+  $('#xpChip').textContent = xp >= DAILY_GOAL ? `🎯 ${xp}` : `⚡ ${xp}/${DAILY_GOAL}`;
+  $('#xpChip').classList.toggle('goal', xp >= DAILY_GOAL);
   const s = S.session;
   const total = s ? s.total : 0, done = s ? s.total - s.queue.length : 0;
   $('#progressFill').style.width = total ? `${(done / total) * 100}%` : (S.completed[S.selDay] ? '100%' : '0');
@@ -156,7 +166,7 @@ function ensureSession(day) {
   const key = sessionKey(day);
   if (S.session && S.session.key === key) return;
   const ids = day === 'wrong' ? shuffle(S.wrong) : deckIds(day);
-  S.session = { key, queue: ids, total: ids.length };
+  S.session = { key, ids: ids.slice(), queue: ids, total: ids.length };
   save();
 }
 
@@ -184,6 +194,7 @@ function renderLearn() {
   $('#deckTitle').textContent = d ? `Day ${d.day} · ${d.title}` : '오답 노트 복습';
   $('#wrongBtn').textContent = `📒 오답 ${S.wrong.length}`;
   $('#wrongBtn').classList.toggle('on', isWrong);
+  $('#dueBtn').textContent = `🔁 복습 ${dueIds().length}`;
   renderDayStrip();
 
   if (isWrong && !S.wrong.length) { S.session = null; renderEmpty('오답 노트가 비어 있어요', '카드를 왼쪽으로 넘기면 여기에 모여요.'); return; }
@@ -243,6 +254,7 @@ function renderStack() {
   el.innerHTML = cardHTML(c, done + 1, s.total);
   stack.appendChild(el);
   bindCard(el, c);
+  if (S.autoPlay) setTimeout(() => speak(ttsText(c)), 150);
 }
 
 function bindCard(el, c) {
@@ -310,6 +322,7 @@ function swipe(got) {
     swiping = false;
     const q = S.session.queue;
     q.shift();
+    srsSeen(id);
     if (got) {
       if (S.selDay === 'wrong') S.wrong = S.wrong.filter((w) => w !== id);
     } else {
@@ -328,26 +341,60 @@ function markStudiedToday() {
   if (!S.activeDays.includes(t)) S.activeDays.push(t);
 }
 
+function startDayQuiz(day) {
+  const d = dayById(day);
+  const ids = (S.session && S.session.key === sessionKey(day) && S.session.ids) || deckIds(day);
+  const pickExtra = () => shuffle(dueIds().filter((id) => !ids.includes(id))).slice(0, 4);
+  startQuiz({
+    title: `Day ${day} 시험`,
+    ids, perCard: d.review ? 1 : 2, extra: pickExtra(),
+    regen: () => ({ extra: pickExtra() }),
+    onFinish: () => { if (!S.completed[day]) S.completed[day] = todayStr(); save(); },
+  });
+}
+
 function renderDone() {
   $('#swipeActions').classList.add('hidden');
   const isWrong = S.selDay === 'wrong';
-  if (!isWrong && !S.completed[S.selDay]) S.completed[S.selDay] = todayStr();
-  markStudiedToday();
-  save();
   renderTop();
   renderDayStrip();
+  if (isWrong) {
+    $('#stack').innerHTML = `
+      <div class="done-box">
+        <div class="big">🗒️</div><h3>오답 노트 한 바퀴 끝!</h3>
+        <p>카드로 봤으니 이제 시험으로 확인해요.</p>
+        ${S.wrong.length ? '<button class="big-btn" id="wrongQuizBtn">😵 오답 테스트</button>' : ''}
+        <button class="big-btn ghost" id="redoBtn">카드 다시 보기</button>
+      </div>`;
+    const wb = $('#wrongQuizBtn');
+    if (wb) wb.onclick = () => startQuiz({ title: '오답 테스트', mode: 'wrong', ids: shuffle(S.wrong).slice(0, 15), regen: () => ({ ids: shuffle(S.wrong).slice(0, 15) }) });
+    $('#redoBtn').onclick = () => { S.session = null; save(); renderLearn(); };
+    return;
+  }
+  const day = S.selDay;
+  const passed = !!S.completed[day];
   const next = currentDay();
   const allDone = CURRICULUM.every((d) => S.completed[d.day]);
-  $('#stack').innerHTML = `
+  $('#stack').innerHTML = passed ? `
     <div class="done-box">
       <div class="big">${allDone ? '✈️' : '🎉'}</div>
-      <h3>${isWrong ? '오답 노트 정리 완료!' : `Day ${S.selDay} 완료!`}</h3>
-      <p>🔥 연속 ${streakCount()}일째 학습 중<br>${allDone ? '28일 과정 끝! 롤플레잉 모의고사로 마무리하세요.' : `다음은 Day ${next} · ${dayById(next).title}`}</p>
-      ${!allDone && next !== S.selDay ? `<button class="big-btn" id="nextDayBtn">Day ${next} 하기</button>` : ''}
-      <button class="big-btn ghost" id="redoBtn">이 카드 다시 하기</button>
+      <h3>Day ${day} 완료!</h3>
+      <p>🔥 연속 ${streakCount()}일 · 오늘 ${todayXp()} XP<br>${allDone ? '28일 과정 끝! 테스트 탭과 3초 모의고사로 유지하세요.' : `다음은 Day ${next} · ${dayById(next).title}`}</p>
+      ${!allDone && next !== day ? `<button class="big-btn" id="nextDayBtn">Day ${next} 하기</button>` : ''}
+      <button class="big-btn ghost" id="quizAgainBtn">📝 시험 다시 보기</button>
+      <button class="big-btn ghost" id="redoBtn">카드 다시 보기</button>
+    </div>` : `
+    <div class="done-box">
+      <div class="big">📝</div>
+      <h3>카드 끝! 이제 시험</h3>
+      <p>뜻 고르기 · 듣기 · 읽기 · 문장 조립 · 말하기가<br>랜덤으로 나와요. 틀린 문제는 끝에 다시 나옵니다.<br>시험을 끝내야 Day ${day} 완료!</p>
+      <button class="big-btn" id="quizBtn">Day ${day} 시험 보기</button>
+      <button class="big-btn ghost" id="redoBtn">카드 다시 보기</button>
     </div>`;
   const nb = $('#nextDayBtn');
   if (nb) nb.onclick = () => selectDay(next);
+  const qb = $('#quizBtn') || $('#quizAgainBtn');
+  if (qb) qb.onclick = () => startDayQuiz(day);
   $('#redoBtn').onclick = () => { S.session = null; save(); renderLearn(); };
 }
 
@@ -364,6 +411,11 @@ $('#dayStrip').addEventListener('click', (e) => {
   if (b) selectDay(Number(b.dataset.day));
 });
 $('#wrongBtn').onclick = () => selectDay(S.selDay === 'wrong' ? currentDay() : 'wrong');
+$('#dueBtn').onclick = () => {
+  const pick = () => shuffle(dueIds()).slice(0, 15);
+  if (!dueIds().length) return toast('오늘 복습할 문장이 없어요. 테스트 탭에서 랜덤 테스트!');
+  startQuiz({ title: '복습 테스트', ids: pick(), regen: () => ({ ids: pick() }) });
+};
 $('#againBtn').onclick = () => swipe(false);
 $('#gotBtn').onclick = () => swipe(true);
 
@@ -550,6 +602,7 @@ function showView(name) {
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === name));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('hidden', v.id !== `view-${name}`));
   if (name === 'learn') renderLearn();
+  if (name === 'test') renderTest();
   if (name === 'role') renderRoleHome();
   if (name === 'cheat') renderCheat();
 }
@@ -574,6 +627,9 @@ function openSettings() {
   $('#tripDate').value = S.tripDate;
   $('#ttsRate').value = S.ttsRate; $('#rateVal').textContent = `×${S.ttsRate}`;
   $('#theme').value = S.theme;
+  $('#speakQ').checked = S.speakQ !== false;
+  $('#autoPlay').checked = !!S.autoPlay;
+  $('#sound').checked = S.sound !== false;
   const notes = [];
   notes.push(SR ? '🎤 음성 인식 사용 가능' : '🎤 이 브라우저는 음성 인식 미지원 (안드로이드 크롬 권장)');
   notes.push('speechSynthesis' in window ? `🔊 일본어 음성: ${jaVoice ? jaVoice.name : '기본 음성'}` : '🔊 음성 듣기 미지원');
@@ -588,9 +644,10 @@ $('#settingsOverlay').onclick = (e) => { if (e.target.id === 'settingsOverlay') 
 $('#tripDate').onchange = (e) => { if (e.target.value) { S.tripDate = e.target.value; save(); renderTop(); } };
 $('#ttsRate').oninput = (e) => { S.ttsRate = Number(e.target.value); $('#rateVal').textContent = `×${S.ttsRate}`; save(); };
 $('#theme').onchange = (e) => { S.theme = e.target.value; save(); applyTheme(); };
+['speakQ', 'autoPlay', 'sound'].forEach((k) => { $('#' + k).onchange = (e) => { S[k] = e.target.checked; if (k === 'speakQ') S.speakOffUntil = 0; save(); }; });
 $('#resetBtn').onclick = () => {
   if (!confirm('진도·스트릭·오답 노트를 모두 지울까요? 되돌릴 수 없어요.')) return;
-  const keep = { theme: S.theme, ttsRate: S.ttsRate, tripDate: S.tripDate, hidePron: S.hidePron };
+  const keep = { theme: S.theme, ttsRate: S.ttsRate, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, sound: S.sound };
   S = Object.assign(defaults(), keep); save();
   $('#settingsOverlay').classList.add('hidden');
   showView('learn');
@@ -598,6 +655,8 @@ $('#resetBtn').onclick = () => {
 
 /* ───────────── 시작 ───────────── */
 applyTheme();
+initQuiz();
+save();
 showView('learn');
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
