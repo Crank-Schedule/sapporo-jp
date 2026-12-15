@@ -2,7 +2,7 @@
 // 글자 트레이너 · 메뉴판 · 금액 듣기 · 여행 모드 도구
 // quiz.js 다음, app.js 앞에 로드된다. 함수만 정의하고 실행은 app.js에서.
 
-const APP_CACHE = 'sapporo-jp-v5'; // sw.js의 CACHE와 같게 유지
+const APP_CACHE = 'sapporo-jp-v6'; // sw.js의 CACHE와 같게 유지
 const APP_FILES = ['./', 'index.html', 'styles.css', 'data.js', 'quiz.js', 'tools.js', 'app.js', 'manifest.webmanifest'];
 
 /* ───────────── 공용 도구 화면 ───────────── */
@@ -14,7 +14,7 @@ function openTool(title, html, bind) {
   if (bind) bind($('#toolBody'));
 }
 function closeTool() {
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  hush();
   $('#toolOverlay').classList.add('hidden');
 }
 
@@ -66,19 +66,38 @@ function renderTrainer(box) {
   $('#priceQuizBtn').onclick = () => startPriceQuiz(S.priceLevel || 'easy');
 }
 
-function startKanaQuiz() {
-  const pick = () => {
-    const score = (c) => { const r = (S.kana || {})[c.id] || { ok: 0, ng: 0 }; return Math.min(r.ok, 4) - r.ng * 2 + Math.random() * 3; };
-    return kanaPool().sort((a, b) => score(a) - score(b)).slice(0, 15).map((c) => c.id);
+// 점수가 낮은(약한) 순서로 n개. 점수는 한 번만 매겨야 정렬이 흔들리지 않는다
+function weakest(list, score, n) {
+  return list.map((x) => [score(x), x]).sort((a, b) => a[0] - b[0]).slice(0, n).map((p) => p[1]);
+}
+function pickKana(pool, n) {
+  const score = (c) => { const r = (S.kana || {})[c.id] || { ok: 0, ng: 0 }; return Math.min(r.ok, 6) - Math.min(r.ng, 4) * 1.5 + Math.random() * 3; };
+  return weakest(pool, score, n).map((c) => c.id);
+}
+function pickMenu(n) {
+  const score = (id) => (S.srs[id] ? S.srs[id].box * 2 - Math.min(S.srs[id].ng, 4) : -1) + Math.random() * 3;
+  return weakest(Object.keys(CARDS).filter((id) => CARDS[id].menu), score, n);
+}
+function startMix() {
+  const build = () => {
+    const due = shuffle(dueIds()).slice(0, 7);
+    const more = shuffle(learnedIds().filter((id) => !due.includes(id))).slice(0, 7 - due.length);
+    const script = S.kanaScript || 'h';
+    const kana = pickKana(Object.values(kanaCards()).filter((c) => c.script === script && c.set === 'basic'), 4);
+    const sent = [...due, ...more];
+    const menu = pickMenu(2 + 7 - sent.length).filter((id) => !sent.includes(id));
+    return { ids: [...sent, ...kana, ...menu], extraItems: priceItems(S.priceLevel || 'easy', 2) };
   };
+  startQuiz(Object.assign({ title: '오늘의 믹스', regen: build }, build()));
+}
+
+function startKanaQuiz() {
+  const pick = () => pickKana(kanaPool(), 15);
   const name = (S.kanaScript || 'h') === 'h' ? '히라가나' : '가타카나';
   startQuiz({ title: `${name} 퀴즈`, ids: pick(), regen: () => ({ ids: pick() }) });
 }
 function startMenuQuiz() {
-  const pick = () => {
-    const score = (id) => (S.srs[id] ? S.srs[id].box * 2 - S.srs[id].ng : -1) + Math.random() * 3;
-    return Object.keys(CARDS).filter((id) => CARDS[id].menu).sort((a, b) => score(a) - score(b)).slice(0, 10);
-  };
+  const pick = () => pickMenu(10);
   startQuiz({ title: '메뉴판 읽기', ids: pick(), regen: () => ({ ids: pick() }) });
 }
 function priceItems(level, n) { return Array.from({ length: n }, () => ({ id: newPriceId(level), type: 'price' })); }
@@ -128,7 +147,9 @@ function renderTravelBox() {
       <button class="tool-btn" data-tool="allergy"><span>⚠️</span>알레르기<small>${(S.allergy || []).length ? S.allergy.map((a) => ALLERGENS[a][0]).join('·') : '보여주기 카드'}</small></button>
       <button class="tool-btn" data-tool="money"><span>💴</span>환율 계산<small>${S.rate100 ? `100엔 = ${S.rate100}원` : '환율 입력 필요'}</small></button>
       <button class="tool-btn" data-tool="check"><span>📶</span>오프라인 점검<small>출국 전 꼭 확인</small></button>
-    </div>`;
+    </div>
+    <button class="sos-btn" data-tool="sos">🚨 긴급 · 경찰 110 / 구급차 119</button>`;
+  box.querySelector('[data-tool=sos]').onclick = openSos;
   box.querySelector('[data-tool=hotel]').onclick = () => openHotel(false);
   box.querySelector('[data-tool=allergy]').onclick = openAllergy;
   box.querySelector('[data-tool=money]').onclick = openMoney;
@@ -220,6 +241,17 @@ function openMoney() {
   });
 }
 
+function openSos() {
+  const lines = ['救急車を呼んでください', '助けてください', '気分が悪いです', '財布をなくしました', '韓国語を話せる人はいますか'];
+  const cards = lines.map((jp) => Object.values(CARDS).find((c) => c.jp === jp)).filter(Boolean);
+  openTool('긴급 상황', `
+    <div class="row-btns"><a class="big-btn link-btn sos" href="tel:119">🚑 119<br><small>구급차 · 화재</small></a><a class="big-btn link-btn sos" href="tel:110">🚓 110<br><small>경찰</small></a></div>
+    <p class="tr-desc">일본 안에서 거는 번호예요. 누르면 전화 화면이 열리고, 통화 버튼은 직접 눌러야 걸려요.${S.hotelAddr ? ` 위치를 물으면 호텔 주소를 읽어 주세요: <b class="jp">${esc(S.hotelAddr)}</b>` : ''}</p>
+    ${cards.map((c) => `<button class="cheat-item" data-sos="${c.id}"><span class="ci-ko">${esc(c.mean)}</span><span class="ci-kana">${esc(c.jp)}</span><span class="ci-pron">🔊 ${esc(c.pron)}</span></button>`).join('')}`, (body) => {
+    body.querySelectorAll('[data-sos]').forEach((b) => (b.onclick = () => speak(ttsText(CARDS[b.dataset.sos]))));
+  });
+}
+
 async function openCheck() {
   openTool('오프라인 점검', '<p class="tr-desc">확인 중…</p>');
   const rows = [];
@@ -236,7 +268,7 @@ async function openCheck() {
   rows.push([null, '말하기(음성 인식)', SR ? `인터넷이 필요해요 (지금 ${navigator.onLine ? '온라인' : '오프라인'}). 로밍·와이파이 없으면 말하기만 안 되고 나머지는 다 돼요` : '이 브라우저는 음성 인식을 지원하지 않아요']);
   rows.push([!!S.hotelAddr, '호텔 주소 카드', S.hotelAddr ? '입력됨' : '아직 입력 안 함 — 출국 전에 넣어 두세요']);
   rows.push([!!S.rate100, '환율', S.rate100 ? `100엔 = ${S.rate100}원` : '아직 입력 안 함']);
-  rows.push([null, '진도 저장 위치', '이 폰의 앱 저장소에만 있어요. 앱을 지우거나 사이트 데이터를 지우면 초기화돼요']);
+  rows.push([null, '진도 저장 위치', '이 폰에만 있어요. 앱을 지우면 사라지니 ⚙️ 설정 → 진도 저장으로 파일을 받아 두세요']);
   $('#toolBody').innerHTML = `
     <div class="check-list">${rows.map(([ok, t, d]) => `<div class="check-row"><span class="ck">${ok === null ? 'ℹ️' : ok ? '✅' : '⚠️'}</span><div><b>${t}</b><small>${esc(d)}</small></div></div>`).join('')}</div>
     <button class="big-btn" id="reCache">📥 지금 오프라인 저장 다시 하기</button>

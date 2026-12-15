@@ -150,6 +150,11 @@
       <label class="switch-row"><input type="checkbox" id="sound"><span class="switch"></span><span>정답·오답 효과음</span></label>
       <div class="field-note" id="speechNote"></div>
       <div class="sheet-actions">
+        <button class="big-btn ghost" id="backupBtn">💾 진도 저장</button>
+        <button class="big-btn ghost" id="restoreBtn">📂 불러오기</button>
+      </div>
+      <input type="file" id="restoreFile" accept=".json,application/json" hidden>
+      <div class="sheet-actions">
         <button class="big-btn ghost danger" id="resetBtn">진도 초기화</button>
         <button class="big-btn" id="settingsClose">닫기</button>
       </div>

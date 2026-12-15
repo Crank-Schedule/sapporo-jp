@@ -19,7 +19,13 @@ function srsInit() {
 function srsSeen(id) { if (!S.srs[id]) S.srs[id] = { box: 0, due: todayStr(), ok: 0, ng: 0 }; }
 function srsMark(id, ok) {
   const r = S.srs[id] || { box: 0, ok: 0, ng: 0 };
-  if (ok) { r.box = Math.min(SRS_DAYS.length - 1, r.box + 1); r.ok++; }
+  if (ok) {
+    r.ok++;
+    // 복습일이 안 된 문장은 맞혀도 단계를 올리지 않는다 (하루에 여러 번 봐도 간격이 유지되게)
+    if (r.due && r.due > todayStr()) { S.srs[id] = r; return; }
+    r.box = Math.min(SRS_DAYS.length - 1, r.box + 1);
+    if (r.box >= 2) S.wrong = S.wrong.filter((w) => w !== id); // 날을 두고 두 번 맞히면 오답 노트에서 뺀다
+  }
   else { r.box = 0; r.ng++; if (!S.wrong.includes(id)) S.wrong.push(id); }
   r.due = addDays(todayStr(), SRS_DAYS[r.box]);
   S.srs[id] = r;
@@ -32,7 +38,7 @@ const todayXp = () => (S.xpByDay && S.xpByDay[todayStr()]) || 0;
 
 /* ───────────── 문장 조립용 조각 나누기 ───────────── */
 const KEEP_WORDS = ['ありがとう', 'こんにちは', 'すみません', 'ごちそうさま', 'いらっしゃい', 'おかわり', 'おはし', 'かいせん',
-  'ちかてつ', 'にほんご', 'にもつ', 'はらい', 'ぶんが', 'しちゃく', 'かんこくご', 'ジンギスカン', 'ふたりまえ', 'ひとりまえ', 'ほかの', 'ちゅうもん', 'いちど',
+  'ちかてつ', 'にほんご', 'にもつ', 'はらい', 'ぶんが', 'しちゃく', 'かんこくご', 'ジンギスカン', 'ににんまえ', 'ほかの', 'ちゅうもん', 'いちど',
   'おねがい', 'できます', 'のは', 'ごちそうさまでした', 'でんしゃ'];
 const ENDINGS = ['おねがいします', 'ください', 'ですか', 'です'];
 const PARTICLES = 'はをにでがの';
@@ -104,9 +110,9 @@ function getCard(id) {
   return CARDS[id];
 }
 function kanaOthers(card, key, n) {
-  const all = Object.values(kanaCards()).filter((c) => c.script === card.script && c.id !== card.id && c[key] !== card[key]);
-  const grp = KANA_CONFUSE.find((g) => g.includes(card.jp));
-  const conf = grp ? all.filter((c) => grp.includes(c.jp)) : [];
+  const all = Object.values(kanaCards()).filter((c) => c.script === card.script && c.id !== card.id && c.pron !== card.pron); // お/を, じ/ぢ처럼 소리가 같은 글자는 보기에서 제외
+  const grp = KANA_CONFUSE.filter((g) => g.includes(card.jp)).join('');
+  const conf = all.filter((c) => grp.includes(c.jp));
   const same = shuffle(all.filter((c) => c.set === card.set));
   const seen = new Set([card[key]]), out = [];
   for (const c of [...shuffle(conf), ...same, ...shuffle(all)]) {
@@ -187,13 +193,14 @@ function startQuiz(args) {
     }
   }
   if (!items.length) return toast('시험 볼 문장이 없어요');
-  Q = { args, items, total: items.length, done: 0, i: 0, firstOk: 0, wrongIds: new Set(), combo: 0, bestCombo: 0, xp: 0, start: Date.now() };
+  Q = { args, items, total: items.length, done: 0, i: 0, firstOk: 0, wrongIds: new Set(), seen: new Set(), combo: 0, bestCombo: 0, xp: 0, start: Date.now() };
   $('#quiz').classList.remove('hidden');
   renderQ();
 }
 
 function closeQuiz() {
-  stopListen(); if ('speechSynthesis' in window) speechSynthesis.cancel();
+  stopListen(); hush();
+  if (Q && !Q.saved && Q.seen.size) { saveQuiz(); toast(`푼 문제까지 저장했어요 · +${Q.xp} XP`); }
   $('#quiz').classList.add('hidden');
   Q = null;
   renderTop();
@@ -323,9 +330,10 @@ function renderQ() {
     mic.onclick = async () => {
       if (Q.answered) return;
       if (mic.classList.contains('rec')) return stopListen();
-      speechSynthesis.cancel(); mic.classList.add('rec'); res.textContent = '듣고 있어요…';
+      hush(); mic.classList.add('rec'); res.textContent = '듣고 있어요…';
       try {
         const heard = await listen();
+        if (!Q || Q.items[Q.i] !== it || Q.answered) return; // 듣는 사이 다음 문제로 넘어감
         mic.classList.remove('rec');
         if (!heard.length) { res.innerHTML = '<span class="ng">못 들었어요. 다시 눌러 주세요</span>'; return; }
         const g = grade(heard, [[c.jp, c.kana]]);
@@ -341,6 +349,7 @@ function renderQ() {
 
 function showResult(ok) {
   Q.answered = true;
+  Q.seen.add(Q.items[Q.i].id);
   const it = Q.items[Q.i], c = getCard(it.id);
   feedbackFx(ok);
   let gain = 0;
@@ -371,8 +380,9 @@ function showResult(ok) {
   $('#qNext').focus();
 }
 
-function finishQuiz() {
-  const ids = [...new Set(Q.items.map((x) => x.id))];
+// 푼 문제의 결과를 기록한다. 중간에 그만둬도 푼 만큼은 남는다
+function saveQuiz() {
+  const ids = [...Q.seen];
   if (!S.kana) S.kana = {};
   ids.forEach((id) => {
     const ok = !Q.wrongIds.has(id);
@@ -381,6 +391,13 @@ function finishQuiz() {
   });
   if (Q.args.mode === 'wrong') S.wrong = S.wrong.filter((id) => Q.wrongIds.has(id) || !ids.includes(id));
   addXp(Q.xp);
+  Q.saved = true;
+  save();
+}
+
+function finishQuiz() {
+  const ids = [...Q.seen];
+  if (!Q.saved) saveQuiz();
   markStudiedToday();
   save();
   const acc = Math.round((Q.firstOk / Q.total) * 100);
@@ -422,10 +439,11 @@ function renderTest() {
       <div class="stat"><b>${learned}<small>/${total}</small></b><span>배운 문장</span></div>
       <div class="stat"><b>${masteredCount()}</b><span>🏅 마스터</span></div>
     </div>
-    <div id="trainerBox"></div>
-    <div class="sec-title test-sec">🧠 배운 문장 테스트</div>
     <div class="test-list">
-      <button class="test-big primary" data-t="due" ${due ? '' : 'disabled'}>
+      <button class="test-big primary" data-t="mix">
+        <span class="tb-ico">▶️</span><span><b>오늘의 믹스 · 15문제</b><small>복습 문장 + 글자 + 메뉴판 + 금액을 알아서 섞어요. 뭘 할지 모르겠으면 이것만</small></span>
+      </button>
+      <button class="test-big" data-t="due" ${due ? '' : 'disabled'}>
         <span class="tb-ico">🔁</span><span><b>오늘의 복습 테스트</b><small>${due ? `복습할 때가 된 문장 ${due}개 · 맞히면 다음 복습이 1→2→4→7→15일 뒤로` : '오늘 복습할 문장 끝! 아래 랜덤 테스트로 더 해요'}</small></span>
       </button>
       <button class="test-big" data-t="random" ${learned >= 4 ? '' : 'disabled'}>
@@ -438,6 +456,7 @@ function renderTest() {
         <span class="tb-ico">🎯</span><span><b>약점 집중</b><small>자주 틀린 문장·복습 상자 낮은 문장 10개</small></span>
       </button>
     </div>
+    <div id="trainerBox"></div>
     <div class="sec-title">주차별 시험 (아직 안 배운 문장 포함)</div>
     <div class="week-tests">
       ${[1, 2, 3].map((w) => `<button class="chip" data-week="${w}">${w}주차 · ${WEEK_INFO[w].name}</button>`).join('')}
@@ -445,6 +464,7 @@ function renderTest() {
     </div>`;
 
   const go = (title, pick, extra = {}) => startQuiz(Object.assign({ title, regen: () => ({ ids: pick() }), ids: pick() }, extra));
+  view.querySelector('[data-t=mix]').onclick = startMix;
   view.querySelector('[data-t=due]').onclick = () => go('복습 테스트', () => shuffle(dueIds()).slice(0, 15));
   view.querySelector('[data-t=random]').onclick = () => go('랜덤 테스트', () => shuffle(learnedIds()).slice(0, 10));
   view.querySelector('[data-t=wrong]').onclick = () => go('오답 테스트', () => shuffle(S.wrong.filter((id) => CARDS[id])).slice(0, 15), { mode: 'wrong' });
@@ -463,7 +483,7 @@ function renderTest() {
 function initQuiz() {
   srsInit();
   $('#qClose').onclick = () => {
-    if (Q && Q.i < Q.items.length && Q.done > 0 && !confirm('시험을 그만둘까요? 이번 시험 기록은 저장되지 않아요.')) return;
+    if (Q && Q.i < Q.items.length && Q.done > 0 && !confirm('시험을 그만둘까요? 푼 문제까지는 저장돼요.')) return;
     closeQuiz();
   };
 }

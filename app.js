@@ -30,6 +30,7 @@ const defaults = () => ({
 let S;
 try { S = Object.assign(defaults(), JSON.parse(localStorage.getItem(KEY) || '{}')); }
 catch { S = defaults(); }
+if (Array.isArray(S.allergy)) S.allergy = S.allergy.filter((i) => ALLERGENS[i]); // 깨진 값 하나로 치트키 화면이 비지 않게
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
 
 /* ───────────── 카드 인덱스 ───────────── */
@@ -75,42 +76,62 @@ function pickVoice() {
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 
-function ttsText(c) { return /[A-Za-z/]/.test(c.jp) ? c.kana.replace(/\s+/g, '、') : c.jp; }
+function ttsText(c) {
+  if (c.kanaItem) return toKata(c.jp); // は·へ 한 글자가 조사(와·에)로 읽히지 않게 가타카나로 읽힌다
+  return /[A-Za-z/]/.test(c.jp) ? c.kana.replace(/\s+/g, '、') : c.jp;
+}
+function hush() { if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+let lastUtter = null; // 재생 중 가비지 컬렉션으로 onend가 사라지는 것 방지
 function speak(text, rate = S.ttsRate) {
   return new Promise((res) => {
     if (!('speechSynthesis' in window)) { toast('이 브라우저는 음성 듣기를 지원하지 않아요'); return res(); }
     speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
+    const u = lastUtter = new SpeechSynthesisUtterance(text);
     u.lang = 'ja-JP'; u.rate = rate; if (jaVoice) u.voice = jaVoice;
-    u.onend = u.onerror = () => res();
+    // 음성 엔진이 끝났다는 신호를 안 주는 폰에서도 멈추지 않게 제한 시간을 둔다
+    const t = setTimeout(res, Math.min(15000, 2500 + (text.length * 350) / rate));
+    u.onend = u.onerror = () => { clearTimeout(t); res(); };
     speechSynthesis.speak(u);
   });
 }
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
-function listen({ onSpeechStart } = {}) {
+function listen({ onSpeechStart, onReady } = {}) {
   return new Promise((res, rej) => {
     if (!SR) return rej(new Error('nosupport'));
     if (rec) try { rec.abort(); } catch {}
-    rec = new SR();
-    rec.lang = 'ja-JP'; rec.interimResults = false; rec.maxAlternatives = 5; rec.continuous = false;
+    const r = rec = new SR();
+    r.lang = 'ja-JP'; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
     let got = null;
-    rec.onspeechstart = () => onSpeechStart && onSpeechStart();
-    rec.onresult = (e) => { got = Array.from(e.results[0]).map((a) => a.transcript); };
-    rec.onerror = (e) => { if (e.error !== 'aborted' && e.error !== 'no-speech') rej(new Error(e.error)); };
-    rec.onend = () => { rec = null; res(got || []); };
-    rec.start();
+    const done = () => { clearTimeout(limit); if (rec === r) rec = null; };
+    const limit = setTimeout(() => { try { r.abort(); } catch {} done(); res(got || []); }, 15000);
+    r.onstart = () => onReady && onReady();
+    r.onspeechstart = () => onSpeechStart && onSpeechStart();
+    r.onresult = (e) => { got = Array.from(e.results[0]).map((a) => a.transcript); };
+    r.onerror = (e) => { if (e.error !== 'aborted' && e.error !== 'no-speech') { done(); rej(new Error(e.error)); } };
+    r.onend = () => { done(); res(got || []); };
+    try { r.start(); } catch (e) { done(); rej(e); }
   });
 }
 function stopListen() { if (rec) try { rec.stop(); } catch {} }
 
 // 채점: 가타카나→히라가나, 숫자→한자, 기호·공백 제거 후 편집거리 유사도
 const KANJI_NUM = '〇一二三四五六七八九';
+function kanjiNumber(str) { // 1280 → 千二百八十 (음성 인식은 '100円'처럼 숫자로 돌려준다)
+  const n = Number(str);
+  if (!n || n > 99999999) return str.replace(/[0-9]/g, (d) => KANJI_NUM[d]);
+  const four = (v) => ['千', '百', '十', ''].map((u, i) => {
+    const d = Math.floor(v / 10 ** (3 - i)) % 10;
+    return d ? (d === 1 && u ? '' : KANJI_NUM[d]) + u : '';
+  }).join('');
+  const man = Math.floor(n / 10000);
+  return (man ? four(man) + '万' : '') + four(n % 10000);
+}
 function norm(s) {
-  return s.normalize('NFKC')
+  return s.normalize('NFKC').replace(/([0-9]),(?=[0-9]{3})/g, '$1')
     .replace(/[ァ-ヶ]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60))
-    .replace(/[0-9]/g, (d) => KANJI_NUM[d])
+    .replace(/[0-9]+/g, kanjiNumber)
     .replace(/[\s、。，．,.!?！？「」・/~〜-]/g, '')
     .toLowerCase();
 }
@@ -125,11 +146,17 @@ function lev(a, b) {
   return prev[n];
 }
 function similarity(a, b) { a = norm(a); b = norm(b); const L = Math.max(a.length, b.length) || 1; return 1 - lev(a, b) / L; }
+// 개수·인원은 한 글자만 달라도 뜻이 달라지므로 따로 비교한다 (一つ ≠ 二つ)
+const NUM_WORDS = { ひとり: '一', ひとつ: '一', いちにん: '一', ふたり: '二', ふたつ: '二', ににん: '二', さんにん: '三', みっつ: '三', さんばん: '三', よにん: '四', ごにん: '五' };
+const NUM_RE = new RegExp(Object.keys(NUM_WORDS).join('|') + '|[一二三四五六七八九十百千万]', 'g');
+const numKey = (s) => (norm(s).match(NUM_RE) || []).map((x) => NUM_WORDS[x] || x).join('');
 // targets: [[jp, kana], ...]  heard: [문자열...]
 function grade(heard, targets) {
   let best = { score: 0, heard: heard[0] || '', target: targets[0] };
   heard.forEach((h) => targets.forEach((t) => t.slice(0, 2).forEach((form) => {
-    const s = similarity(h, form);
+    let s = similarity(h, form);
+    const a = numKey(h), b = numKey(form);
+    if (a && b && a !== b) s = Math.min(s, 0.5);
     if (s > best.score) best = { score: s, heard: h, target: t };
   })));
   return best;
@@ -137,7 +164,8 @@ function grade(heard, targets) {
 const PASS = 0.8;
 function speechErr(e) {
   if (e.message === 'nosupport') return '이 브라우저는 음성 인식을 지원하지 않아요 (안드로이드 크롬 권장)';
-  if (e.message === 'not-allowed') return '마이크 권한이 꺼져 있어요. 주소창 자물쇠에서 허용해 주세요';
+  if (e.message === 'service-not-allowed' || e.message === 'language-not-supported') return '이 브라우저에서는 일본어 음성 인식이 막혀 있어요. 크롬으로 열면 될 수 있어요';
+  if (e.message === 'not-allowed') return '마이크 권한이 꺼져 있어요. 브라우저(앱) 설정에서 마이크를 허용해 주세요';
   if (e.message === 'network') return '음성 인식은 인터넷 연결이 필요해요';
   return '음성 인식 오류: ' + e.message;
 }
@@ -155,7 +183,7 @@ function renderTop() {
   const diff = dayDiff(todayStr(), S.tripDate);
   const trip = travelActive() && diff <= 0;
   $('#ddayNum').textContent = trip ? `${1 - diff}일째` : diff > 0 ? `D-${diff}` : diff === 0 ? 'D-DAY ✈️' : `D+${-diff}`;
-  document.querySelector('.dday-label').textContent = trip ? '✈️ 삿포로' : '삿포로까지';
+  document.querySelector('.dday-label').textContent = trip ? '✈️ 삿포로' : S.tripSet ? '삿포로까지' : '출국일 확인';
   $('#streak').textContent = `🔥 ${streakCount()}일`;
   const xp = todayXp();
   $('#xpChip').textContent = xp >= DAILY_GOAL ? `🎯 ${xp}` : `⚡ ${xp}/${DAILY_GOAL}`;
@@ -219,12 +247,13 @@ function renderEmpty(title, msg) {
   renderTop();
 }
 
+let lastSwipe = null; // 잘못 넘긴 카드 한 장 되돌리기용
 function cardHTML(c, idx, total) {
   const pronMasked = S.hidePron;
   return `
     <div class="card-top">
       <span class="role ${c.clerk ? 'c' : ''}">${c.clerk ? '👂 점원이 하는 말' : '🗣️ 내가 하는 말'}</span>
-      <span class="card-num">${idx}/${total}</span>
+      <span class="card-right">${lastSwipe ? '<button class="undo" data-act="undo">↩ 되돌리기</button>' : ''}<span class="card-num">${idx}/${total}</span></span>
     </div>
     <div class="card-body">
       ${c.jp !== c.kana ? `<div class="c-jp">${esc(c.jp)}</div>` : ''}
@@ -270,10 +299,18 @@ function bindCard(el, c) {
   el.querySelector('.c-pron').addEventListener('click', (e) => e.currentTarget.classList.remove('masked'));
   el.querySelector('[data-act=play]').onclick = () => speak(ttsText(c));
   el.querySelector('[data-act=slow]').onclick = () => speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3));
+  const undo = el.querySelector('[data-act=undo]');
+  if (undo) undo.onclick = () => {
+    const b = lastSwipe; lastSwipe = null;
+    if (!b || swiping || !S.session || S.session.key !== b.key) return renderStack();
+    S.session.queue = b.queue; S.wrong = b.wrong;
+    if (!b.seen) delete S.srs[b.id];
+    save(); renderTop(); $('#wrongBtn').textContent = `📒 ${S.wrong.length}`; renderStack();
+  };
   const mic = el.querySelector('[data-act=mic]');
   mic.onclick = async () => {
     if (mic.classList.contains('rec')) return stopListen();
-    speechSynthesis.cancel();
+    hush();
     mic.classList.add('rec'); res.innerHTML = '듣고 있어요… 말해 보세요';
     try {
       const heard = await listen();
@@ -328,7 +365,9 @@ function swipe(got) {
   }
   setTimeout(() => {
     swiping = false;
+    if (!S.session || S.session.queue[0] !== id) return; // 넘기는 사이 다른 날로 이동함
     const q = S.session.queue;
+    lastSwipe = { key: S.session.key, id, queue: q.slice(), wrong: S.wrong.slice(), seen: !!S.srs[id] };
     q.shift();
     srsSeen(id);
     if (got) {
@@ -379,7 +418,7 @@ function renderDone() {
       </div>`;
     const wb = $('#wrongQuizBtn');
     if (wb) wb.onclick = () => startQuiz({ title: '오답 테스트', mode: 'wrong', ids: shuffle(S.wrong).slice(0, 15), regen: () => ({ ids: shuffle(S.wrong).slice(0, 15) }) });
-    $('#redoBtn').onclick = () => { S.session = null; save(); renderLearn(); };
+    $('#redoBtn').onclick = () => { S.session = null; lastSwipe = null; save(); renderLearn(); };
     return;
   }
   const day = S.selDay;
@@ -405,12 +444,12 @@ function renderDone() {
   if (nb) nb.onclick = () => selectDay(next);
   const qb = $('#quizBtn') || $('#quizAgainBtn');
   if (qb) qb.onclick = () => startDayQuiz(day);
-  $('#redoBtn').onclick = () => { S.session = null; save(); renderLearn(); };
+  $('#redoBtn').onclick = () => { S.session = null; lastSwipe = null; save(); renderLearn(); };
 }
 
 function selectDay(day) {
   stopListen();
-  if (S.selDay !== day) S.session = null;
+  if (S.selDay !== day) { S.session = null; lastSwipe = null; }
   S.selDay = day;
   save();
   renderLearn();
@@ -492,44 +531,75 @@ function renderTurn() {
       <button class="big-btn ghost" id="rpQuit">그만하기</button>
     </div>`;
   roleView.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => speak(b.dataset.say)));
-  $('#rpReplay').onclick = () => speak(t.q[0]);
-  $('#rpQuit').onclick = renderRoleHome;
-  $('#rpSkip').onclick = () => { if (RP.exam) RP.log.push({ t, ok: false }); RP.i++; renderTurn(); };
-  $('#micBig').onclick = () => answer(t, false);
-
-  // 점원이 먼저 말한다
-  const turnIdx = RP.i;
-  setTimeout(async () => {
+  // 질문을 다시 듣거나 다른 화면으로 가면 이전 재생의 뒷처리는 무시한다
+  const run = RP, turn = RP.i;
+  let playId = 0;
+  const play = async () => {
+    const id = ++playId;
     await speak(t.q[0]);
-    if (RP && RP.exam && RP.i === turnIdx && document.body.contains($('#micBig'))) answer(t, true);
-  }, 350);
+    if (RP === run && run.i === turn && id === playId && run.exam && run.missed !== turn) answer(t, true);
+  };
+  $('#rpReplay').onclick = play;
+  $('#rpQuit').onclick = () => { stopListen(); hush(); renderRoleHome(); };
+  $('#rpSkip').onclick = () => { if (run.exam) run.log.push({ t, ok: false }); run.i++; renderTurn(); };
+  $('#micBig').onclick = () => { playId++; answer(t, false); };
+  setTimeout(() => { if (RP === run && run.i === turn && !playId) play(); }, 350); // 점원이 먼저 말한다
+}
+
+// 한 질문 통과. 모의고사는 첫 시도에 맞힌 것만 점수로 친다
+function passTurn(t) {
+  const run = RP, turn = run.i, first = run.missed !== turn;
+  if (first) { run.score++; addXp(run.exam ? 10 : 5); save(); renderTop(); }
+  if (run.exam) run.log.push({ t, ok: first });
+  setTimeout(() => { if (RP === run && run.i === turn) { run.i++; renderTurn(); } }, 1400);
+}
+
+// 음성 인식이 안 되는 환경: 소리 내어 말하고 스스로 채점
+function selfCheck(t, why) {
+  const run = RP, turn = run.i, out = $('#rpResult');
+  $('#hintBox').classList.remove('hidden');
+  roleView.querySelector('[data-ko]').classList.remove('hidden');
+  out.innerHTML = `${esc(why)}<br>소리 내어 말한 뒤 아래 답과 비교해 보세요
+    <div class="row-btns self-btns"><button class="big-btn ghost" id="selfNo">못 했어요</button><button class="big-btn got" id="selfYes">말했어요</button></div>`;
+  const go = (ok) => () => {
+    if (RP !== run || run.i !== turn) return;
+    if (!ok) run.missed = turn;
+    out.innerHTML = ok ? '<span class="ok">✅ 좋아요!</span>' : '<span class="ng">다음에 다시 만나요</span>';
+    passTurn(t);
+  };
+  $('#selfNo').onclick = go(false); $('#selfYes').onclick = go(true);
 }
 
 let countT = null;
 async function answer(t, timed) {
+  const run = RP, turn = run.i, live = () => RP === run && run.i === turn;
   const mic = $('#micBig'), out = $('#rpResult'), cd = $('#countdown');
   if (mic.classList.contains('rec')) return stopListen();
-  speechSynthesis.cancel();
+  hush();
   mic.classList.add('rec'); out.textContent = '듣고 있어요…';
   let started = false, timedOut = false;
   clearInterval(countT); cd.textContent = '';
-  if (timed) {
+  const startCount = () => { // 마이크가 실제로 켜진 순간부터 3초
+    if (!timed || !live()) return;
     let n = 3; cd.textContent = n;
     countT = setInterval(() => {
-      if (started) { clearInterval(countT); cd.textContent = ''; return; }
+      if (started || !live()) { clearInterval(countT); cd.textContent = ''; return; }
       n--; cd.textContent = n > 0 ? n : '';
       if (n <= 0) { clearInterval(countT); timedOut = true; stopListen(); }
     }, 1000);
-  }
-  let heard = [];
-  try { heard = await listen({ onSpeechStart: () => { started = true; cd.textContent = ''; } }); }
-  catch (e) { out.innerHTML = `<span class="ng">${esc(speechErr(e))}</span>`; mic.classList.remove('rec'); clearInterval(countT); return; }
+  };
+  let heard = [], err = null;
+  try { heard = await listen({ onReady: startCount, onSpeechStart: () => { started = true; cd.textContent = ''; } }); }
+  catch (e) { err = e; }
+  if (!live()) return;
   clearInterval(countT); cd.textContent = '';
   mic.classList.remove('rec');
+  if (err) return selfCheck(t, speechErr(err));
 
   if (!heard.length) {
-    out.innerHTML = timedOut ? '<span class="ng">⏰ 3초 초과! 다시 듣고 도전하거나 넘어가세요</span>' : '<span class="ng">못 들었어요. 다시 눌러 말해 보세요</span>';
-    if (RP.exam) $('#hintBox').classList.remove('hidden');
+    out.innerHTML = timedOut ? '<span class="ng">⏰ 3초 초과! 아래 답을 보고 🎤로 다시 말해 보세요</span>' : '<span class="ng">못 들었어요. 다시 눌러 말해 보세요</span>';
+    if (timedOut) run.missed = turn;
+    if (run.exam) $('#hintBox').classList.remove('hidden');
     return;
   }
   const g = grade(heard, t.ok);
@@ -538,9 +608,9 @@ async function answer(t, timed) {
   roleView.querySelector('[data-ko]').classList.remove('hidden');
   if (pass) {
     out.innerHTML = `<span class="ok">✅ 통과! (${esc(g.target[1])})</span>`;
-    if (RP.exam) { RP.score++; RP.log.push({ t, ok: true }); }
-    setTimeout(() => { if (RP) { RP.i++; renderTurn(); } }, 1400);
+    passTurn(t);
   } else {
+    run.missed = turn;
     out.innerHTML = `<span class="ng">${Math.round(g.score * 100)}% — 가장 가까운 답: ${esc(g.target[1])}</span>`;
     $('#hintBox').classList.remove('hidden');
   }
@@ -604,12 +674,14 @@ function openShow(c) {
   $('#showOverlay').classList.remove('hidden');
 }
 $('#showSpeak').onclick = () => showCard && speak(ttsText(showCard));
-$('#showClose').onclick = () => { speechSynthesis.cancel(); $('#showOverlay').classList.add('hidden'); };
+function closeShow() { hush(); $('#showOverlay').classList.add('hidden'); }
+$('#showClose').onclick = closeShow;
 
 /* ───────────── 탭 ───────────── */
 function showView(name) {
   stopListen();
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  hush();
+  if (name !== 'role') RP = null; // 다른 탭에서 마이크가 켜지지 않게 롤플레잉을 끝낸다
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.view === name));
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('hidden', v.id !== `view-${name}`));
   renderTop();
@@ -653,9 +725,14 @@ function openSettings() {
 }
 $('#settingsBtn').onclick = openSettings;
 $('#ddayBtn').onclick = openSettings;
-$('#settingsClose').onclick = () => $('#settingsOverlay').classList.add('hidden');
-$('#settingsOverlay').onclick = (e) => { if (e.target.id === 'settingsOverlay') e.target.classList.add('hidden'); };
-$('#tripDate').onchange = (e) => { if (e.target.value) { S.tripDate = e.target.value; save(); renderTop(); } };
+function closeSettings() {
+  $('#settingsOverlay').classList.add('hidden');
+  S.tripSet = true; save(); // 설정을 열어 출국일을 한 번 봤으면 더 묻지 않는다
+  renderTop();
+}
+$('#settingsClose').onclick = closeSettings;
+$('#settingsOverlay').onclick = (e) => { if (e.target.id === 'settingsOverlay') closeSettings(); };
+$('#tripDate').onchange = (e) => { if (e.target.value) { S.tripDate = e.target.value; if (S.returnDate && S.returnDate < S.tripDate) S.returnDate = null; $('#returnDate').value = S.returnDate || addDays(S.tripDate, 6); save(); renderTop(); } };
 $('#returnDate').onchange = (e) => { S.returnDate = e.target.value || null; save(); renderTop(); };
 $('#travelMode').onchange = (e) => { S.travelMode = e.target.value; save(); renderTop(); };
 $('#ttsRate').oninput = (e) => { S.ttsRate = Number(e.target.value); $('#rateVal').textContent = `×${S.ttsRate}`; save(); };
@@ -664,18 +741,84 @@ $('#theme').onchange = (e) => { S.theme = e.target.value; save(); applyTheme(); 
 $('#resetBtn').onclick = () => {
   if (!confirm('진도·스트릭·오답 노트를 모두 지울까요? 되돌릴 수 없어요.')) return;
   const keep = { theme: S.theme, ttsRate: S.ttsRate, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, sound: S.sound };
-  S = Object.assign(defaults(), keep); save();
+  // 여행 준비로 넣어 둔 값은 진도가 아니므로 지우지 않는다
+  ['tripSet', 'returnDate', 'travelMode', 'hotelName', 'hotelAddr', 'hotelTel', 'allergy', 'rate100'].forEach((k) => { if (S[k] != null) keep[k] = S[k]; });
+  S = Object.assign(defaults(), keep); lastSwipe = null; srsInit(); save();
   $('#settingsOverlay').classList.add('hidden');
   showView('learn');
 };
 
+/* ───────────── 진도 백업 ───────────── */
+$('#backupBtn').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' }));
+  a.download = `sapporo-jp-${todayStr()}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast('진도 파일을 저장했어요');
+};
+$('#restoreBtn').onclick = () => $('#restoreFile').click();
+$('#restoreFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  let d = null;
+  try { d = JSON.parse(await f.text()); } catch {}
+  const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  if (!obj(d) || !obj(d.completed) || !obj(d.srs) || !Array.isArray(d.activeDays) || !Array.isArray(d.wrong)) return toast('이 앱의 진도 파일이 아니에요');
+  if (!confirm(`지금 진도를 파일 내용으로 바꿀까요?\n파일: ${Object.keys(d.completed).length}일 완료 · ${d.xp || 0} XP`)) return;
+  S = Object.assign(defaults(), d); S.session = null; save();
+  location.reload();
+};
+
+/* ───────────── 뒤로 가기 ───────────── */
+// 설치한 앱에서 뒤로 가기를 누르면 시험·카드가 통째로 꺼지던 것을, 맨 위 화면만 닫게 한다
+let backArmed = false;
+document.addEventListener('click', () => { if (!backArmed) { history.pushState({ guard: 1 }, ''); backArmed = true; } }, true);
+window.addEventListener('popstate', () => {
+  backArmed = false;
+  const open = (id) => !$(id).classList.contains('hidden');
+  if (open('#settingsOverlay')) return closeSettings();
+  if (open('#toolOverlay')) return closeTool();
+  if (open('#showOverlay')) return closeShow();
+  if (Q) return closeQuiz();
+  if (RP) { stopListen(); hush(); return renderRoleHome(); }
+  const home = travelActive() ? 'cheat' : 'learn';
+  if (document.querySelector('.tab.active').dataset.view !== home) return showView(home);
+  toast('한 번 더 누르면 앱이 닫혀요');
+});
+
 /* ───────────── 시작 ───────────── */
+// 어제 이전에 끝낸 날이 열려 있으면 다음 진도로 넘긴다
+function rollDay() {
+  const done = S.completed[S.selDay];
+  if (S.selDay === 'wrong' || (done && done < todayStr())) { S.selDay = currentDay(); S.session = null; lastSwipe = null; }
+}
 applyTheme();
 initQuiz();
+rollDay();
 save();
 $('#toolClose').onclick = closeTool;
 $('#toolOverlay').onclick = (e) => { if (e.target.id === 'toolOverlay') closeTool(); };
 showView(travelActive() ? 'cheat' : 'learn');
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // 저장 공간 부족 때 진도가 지워지지 않게 요청
+
+let openedOn = todayStr();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hush(); stopListen(); return; }
+  if (openedOn === todayStr() || Q || RP) return;
+  openedOn = todayStr(); // 켜 둔 채 날짜가 바뀐 경우
+  rollDay(); save();
+  showView(document.querySelector('.tab.active').dataset.view);
+});
+
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+  let touched = false;
+  document.addEventListener('pointerdown', () => { touched = true; }, { once: true });
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data !== 'updated') return;
+    if (touched) toast('새 버전을 받았어요. 다음에 열 때 적용돼요'); else location.reload();
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then(() => navigator.serviceWorker.ready)
+    .then((reg) => reg.active.postMessage('refresh')).catch(() => {});
 }
