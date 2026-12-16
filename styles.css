@@ -751,3 +751,19 @@ main { flex: 1; overflow: hidden; position: relative; }
 .picking .row-btns { display: flex; }
 .picking .row-btns .big-btn { flex: 1; padding-left: 6px; padding-right: 6px; font-size: 14px; white-space: nowrap; }
 @media (max-width: 559px) { .picking .q-opt { padding-top: 8px; padding-bottom: 8px; } .picking .q-opts { gap: 8px; } }
+
+/* ── 진도 안내 · 즐겨찾기 · 초록 버튼 글자 또렷하게 ── */
+.pace { float: right; font-weight: 700; color: var(--clerk); }
+.done-box .plan { font-size: 14px; font-weight: 700; color: var(--text); }
+.show-reply { margin-top: 14px; font-size: 16px; color: var(--text); }
+.show-reply:empty { display: none; }
+.big-btn.got { background: #34d399; }
+.test-big.primary { background: linear-gradient(135deg, #34d399, #67e8f9); }
+#showFav { grid-column: 1 / -1; }
+.done-box p { word-break: keep-all; }
+.show-jp, .q-kana { text-wrap: balance; }
+@media (max-height: 700px) {
+  #stack .done-box { gap: 8px; padding-top: 12px; padding-bottom: 12px; }
+  #stack .done-box .big { display: none; }
+  #stack .done-box .big-btn { padding-top: 10px; padding-bottom: 10px; }
+}

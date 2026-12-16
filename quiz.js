@@ -33,7 +33,7 @@ function srsMark(id, ok) {
 const learnedIds = () => Object.keys(S.srs).filter((id) => CARDS[id]);
 const dueIds = () => learnedIds().filter((id) => S.srs[id].due <= todayStr());
 const masteredCount = () => learnedIds().filter((id) => S.srs[id].box >= 4).length;
-function addXp(n) { S.xp += n; const t = todayStr(); S.xpByDay[t] = (S.xpByDay[t] || 0) + n; }
+function addXp(n, t = todayStr()) { S.xp += n; S.xpByDay[t] = (S.xpByDay[t] || 0) + n; }
 const todayXp = () => (S.xpByDay && S.xpByDay[todayStr()]) || 0;
 
 /* ───────────── 문장 조립용 조각 나누기 ───────────── */
@@ -316,10 +316,10 @@ function renderQ() {
   body.innerHTML = h;
   body.scrollTop = 0;
 
-  body.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => speak(ttsText(c))));
+  body.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => speak(ttsText(c), rateOf(c))));
   body.querySelectorAll('[data-slow]').forEach((b) => (b.onclick = () => speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3))));
   if ($('#qSkipListen')) $('#qSkipListen').onclick = () => { S.listenOffUntil = Date.now() + 15 * 60 * 1000; save(); hush(); renderQ(); };
-  if (autoSay && !noListen()) setTimeout(() => { if (Q && Q.items[Q.i] === it) speak(ttsText(c)); }, 250);
+  if (autoSay && !noListen()) setTimeout(() => { if (Q && Q.items[Q.i] === it) speak(ttsText(c), rateOf(c)); }, 250);
 
   if (opts) body.querySelectorAll('.q-opt').forEach((b) => (b.onclick = () => {
     if (Q.answered) return;
@@ -407,6 +407,7 @@ function showResult(ok) {
       <div class="fb-title">${ok ? `✅ ${PRAISE[Math.floor(Math.random() * PRAISE.length)]} <small>+${gain} XP${Q.combo >= 5 && Q.combo % 5 === 0 ? ' 콤보 보너스!' : ''}</small>` : '❌ 정답은'}</div>
       <div class="fb-kana jp">${esc(c.menu ? `${c.jp}（${c.kana}）` : c.price ? `${c.mean} · ${c.kana}` : c.kana)}</div>
       <div class="fb-sub">${esc(c.kanaItem ? `${c.pron} · ${c.script === 'h' ? '히라가나' : '가타카나'}` : [c.pron, c.price ? '' : c.mean].filter(Boolean).join(' · '))}</div>
+      ${c.reply ? `<div class="fb-sub">💬 대답: <span class="jp">${esc(c.reply[0])}</span> · ${esc(c.reply[1])}</div>` : ''}
     </div>
     <button class="big-btn ${ok ? 'got' : 'again-solid'}" id="qNext">계속</button>`;
   if (!noListen()) speak(ttsText(c));
@@ -416,17 +417,34 @@ function showResult(ok) {
 
 // 푼 문제의 결과를 기록한다. 중간에 그만둬도 푼 만큼은 남는다
 function saveQuiz() {
-  const ids = [...Q.seen];
+  applyQuiz({ ids: [...Q.seen], wrong: [...Q.wrongIds], xp: Q.xp, mode: Q.args.mode });
+  Q.saved = true;
+  S.draft = null;
+  save();
+}
+// 앱이 뒤로 밀려나 꺼져도 푼 문제가 남게, 화면을 떠날 때 임시 저장하고 다음에 열 때 반영한다
+function keepDraft() {
+  if (!Q || Q.saved || !Q.seen.size) return;
+  S.draft = { ids: [...Q.seen], wrong: [...Q.wrongIds], xp: Q.xp, mode: Q.args.mode, day: todayStr() };
+  save();
+}
+function restoreDraft() {
+  const d = S.draft;
+  if (!d) return;
+  S.draft = null;
+  applyQuiz(d, d.day);
+  save();
+  toast(`지난번에 풀던 ${d.ids.length}문제를 저장했어요 · +${d.xp} XP`);
+}
+function applyQuiz({ ids, wrong, xp, mode }, day) {
   if (!S.kana) S.kana = {};
   ids.forEach((id) => {
-    const ok = !Q.wrongIds.has(id);
+    const ok = !wrong.includes(id);
     if (CARDS[id]) srsMark(id, ok);
     else if (id.startsWith('k:')) { const r = S.kana[id] || { ok: 0, ng: 0 }; ok ? r.ok++ : r.ng++; S.kana[id] = r; }
   });
-  if (Q.args.mode === 'wrong') S.wrong = S.wrong.filter((id) => Q.wrongIds.has(id) || !ids.includes(id));
-  addXp(Q.xp);
-  Q.saved = true;
-  save();
+  if (mode === 'wrong') S.wrong = S.wrong.filter((id) => wrong.includes(id) || !ids.includes(id));
+  addXp(xp, day);
 }
 
 function finishQuiz() {
@@ -464,7 +482,7 @@ function finishQuiz() {
 /* ───────────── 테스트 탭 ───────────── */
 function renderTest() {
   const view = $('#view-test');
-  const learned = learnedIds().filter((id) => !CARDS[id].menu).length, total = Object.values(CARDS).filter((c) => !c.extra && !c.menu).length;
+  const learned = learnedIds().filter((id) => CARDS[id].day).length, total = Object.values(CARDS).filter((c) => c.day).length;
   const due = dueIds().length, xp = todayXp();
   view.innerHTML = `
     <div class="stat-grid four">
@@ -509,7 +527,7 @@ function renderTest() {
   });
   view.querySelectorAll('[data-week]').forEach((b) => (b.onclick = () => {
     const w = b.dataset.week;
-    const pool = () => Object.values(CARDS).filter((c) => !c.extra && !c.menu && (w === 'all' || c.week === Number(w))).map((c) => c.id);
+    const pool = () => Object.values(CARDS).filter((c) => c.day && (w === 'all' || c.week === Number(w))).map((c) => c.id);
     go(w === 'all' ? '전체 시험' : `${w}주차 시험`, () => shuffle(pool()).slice(0, w === 'all' ? 15 : 12));
   }));
   quietBox($('#quietBox'), renderTest);

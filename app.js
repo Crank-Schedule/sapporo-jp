@@ -16,6 +16,7 @@ const defaults = () => ({
   tripDate: addDays(todayStr(), 30),
   completed: {},      // { day: 'YYYY-MM-DD' }
   activeDays: [],     // 학습 완료한 날짜들 (스트릭 계산)
+  fav: [],            // 치트키 즐겨찾기 카드 id
   wrong: [],          // 오답 노트 카드 id
   session: null,      // { key, ids, queue, total }
   selDay: null,
@@ -42,6 +43,10 @@ CURRICULUM.forEach((d) => d.cards.forEach((c, i) => {
 MENU.forEach((c, i) => {
   const id = `m-${i}`;
   CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: false, cat: '메뉴판', sub: c[4], menu: true };
+});
+CLERK.forEach((c, i) => {
+  const id = `c-${i}`;
+  CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: true, cat: '점원 말', drill: true, reply: c[4] };
 });
 CHEAT_EXTRA.forEach((c, i) => {
   const id = `x-${i}`;
@@ -76,6 +81,8 @@ function pickVoice() {
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 
+// 익숙해진 점원 말은 실제처럼 조금 빠르게 들려준다
+const rateOf = (c) => (c.clerk && S.srs[c.id] && S.srs[c.id].box >= 2 ? Math.min(1.2, S.ttsRate + 0.2) : S.ttsRate);
 function ttsText(c) {
   if (c.kanaItem) return toKata(c.jp); // は·へ 한 글자가 조사(와·에)로 읽히지 않게 가타카나로 읽힌다
   return /[A-Za-z/]/.test(c.jp) ? c.kana.replace(/\s+/g, '、') : c.jp;
@@ -219,12 +226,22 @@ function renderDayStrip() {
   if (sel) sel.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 
+// 출국 전날까지 남은 날에 맞춘 진도. 밀렸을 때만 하루 몇 개인지 돌려준다
+function pace() {
+  const left = CURRICULUM.filter((d) => !S.completed[d.day]).length;
+  const doneToday = CURRICULUM.filter((d) => S.completed[d.day] === todayStr()).length;
+  const days = dayDiff(todayStr(), S.tripDate);
+  if (days <= 0 || !left) return null;
+  const perDay = Math.ceil((left + doneToday) / days);
+  return { left, days, perDay, doneToday, more: Math.max(0, perDay - doneToday) };
+}
+
 function renderLearn() {
   if (S.selDay == null) S.selDay = currentDay();
   const isWrong = S.selDay === 'wrong';
   const d = isWrong ? null : dayById(S.selDay);
-  const w = d ? WEEK_INFO[d.week] : null;
-  $('#weekHead').innerHTML = d ? `<b>${d.week}주차 · ${w.name}</b><span class="wk-goal">${w.goal}</span>` : '<b>📒 오답 노트</b> — 왼쪽으로 넘긴 카드 모음';
+  const w = d ? WEEK_INFO[d.week] : null, pc = pace();
+  $('#weekHead').innerHTML = d ? `<b>${d.week}주차 · ${w.name}${pc && pc.perDay > 1 ? `<span class="pace">🏃 하루 ${pc.perDay}일치</span>` : ''}</b><span class="wk-goal">${w.goal}</span>` : '<b>📒 오답 노트</b> — 왼쪽으로 넘긴 카드 모음';
   $('#deckTitle').textContent = d ? `Day ${d.day} · ${d.title}` : '오답 노트 복습';
   $('#wrongBtn').textContent = `📒 ${S.wrong.length}`;
   $('#wrongBtn').classList.toggle('on', isWrong);
@@ -425,12 +442,17 @@ function renderDone() {
   const passed = !!S.completed[day];
   const next = currentDay();
   const allDone = CURRICULUM.every((d) => S.completed[d.day]);
+  const pc = pace(), due = dueIds().length;
+  const plan = !pc ? '' : pc.more ? `<p class="plan">🏃 출국까지 ${pc.days}일 · 남은 과정 ${pc.left}개<br>오늘 ${pc.more}개 더 하면 딱 맞아요</p>`
+    : `<p class="plan">✅ 오늘 할 만큼 했어요<br>이 속도면 출국 전에 다 끝나요</p>`;
   $('#stack').innerHTML = passed ? `
     <div class="done-box">
       <div class="big">${allDone ? '✈️' : '🎉'}</div>
       <h3>Day ${day} 완료!</h3>
       <p>🔥 연속 ${streakCount()}일 · 오늘 ${todayXp()} XP<br>${allDone ? '28일 과정 끝! 테스트 탭과 3초 모의고사로 유지하세요.' : `다음은 Day ${next} · ${dayById(next).title}`}</p>
-      ${!allDone && next !== day ? `<button class="big-btn" id="nextDayBtn">Day ${next} 하기</button>` : ''}
+      ${plan}
+      ${!allDone && next !== day ? `<button class="big-btn ${due && !(pc && pc.more) ? 'ghost' : ''}" id="nextDayBtn">Day ${next} 하기</button>` : ''}
+      ${due ? `<button class="big-btn ${pc && pc.more ? 'ghost' : ''}" id="doneDueBtn">🔁 복습 ${due}개 하기</button>` : ''}
       <div class="row-btns"><button class="big-btn ghost" id="quizAgainBtn">📝 시험 다시</button><button class="big-btn ghost" id="redoBtn">🃏 카드 다시</button></div>
     </div>` : `
     <div class="done-box">
@@ -442,6 +464,7 @@ function renderDone() {
     </div>`;
   const nb = $('#nextDayBtn');
   if (nb) nb.onclick = () => selectDay(next);
+  if ($('#doneDueBtn')) $('#doneDueBtn').onclick = $('#dueBtn').onclick;
   const qb = $('#quizBtn') || $('#quizAgainBtn');
   if (qb) qb.onclick = () => startDayQuiz(day);
   $('#redoBtn').onclick = () => { S.session = null; lastSwipe = null; save(); renderLearn(); };
@@ -687,27 +710,28 @@ function renderRoleResult() {
 }
 
 /* ───────────── 치트키 사전 ───────────── */
-const CATS = ['전체', '기본', '식당', '메뉴판', '이동', '편의점', '쇼핑', '숙소', '긴급'];
+const CATS = ['전체', '⭐ 즐겨찾기', '점원 말', '기본', '식당', '메뉴판', '이동', '편의점', '쇼핑', '숙소', '긴급'];
 let cheatCat = '전체';
 function renderCheat() {
   renderTravelBox();
   $('#cheatCats').innerHTML = CATS.map((c) => `<button class="chip ${c === cheatCat ? 'on' : ''}" data-cat="${c}">${c}</button>`).join('');
   const q = $('#cheatSearch').value.trim();
-  const nq = q ? norm(q) : '';
+  const nq = q ? norm(q) : '', kq = q.replace(/\s/g, '');
+  const has = (s) => s.replace(/\s/g, '').includes(kq); // 띄어쓰기가 달라도 찾는다
   const seen = new Set();
   const items = Object.values(CARDS).filter((c) => {
-    if (cheatCat !== '전체' && c.cat !== cheatCat) return false;
+    if (cheatCat === CATS[1] ? !S.fav.includes(c.id) : cheatCat !== '전체' && c.cat !== cheatCat) return false;
     if (seen.has(c.kana)) return false;
-    if (q && !(c.mean.includes(q) || c.pron.includes(q) || norm(c.jp).includes(nq) || norm(c.kana).includes(nq))) return false;
+    if (q && !(has(c.mean) || has(c.pron) || norm(c.jp).includes(nq) || norm(c.kana).includes(nq))) return false;
     seen.add(c.kana);
     return true;
   });
   $('#cheatList').innerHTML = items.length ? items.map((c) => `
     <button class="cheat-item" data-id="${c.id}">
-      <span class="ci-ko">${esc(c.mean)}</span>
+      <span class="ci-ko">${S.fav.includes(c.id) ? '⭐ ' : ''}${esc(c.mean)}</span>
       <span class="ci-kana">${esc(c.jp)}</span>
       <span class="ci-pron">${esc(c.pron)}</span>
-    </button>`).join('') : '<p style="color:var(--muted);text-align:center">검색 결과가 없어요</p>';
+    </button>`).join('') : `<p style="color:var(--muted);text-align:center">${cheatCat === CATS[1] && !q ? '문장을 열고 ☆를 누르면 여기에 모여요' : '검색 결과가 없어요'}</p>`;
 }
 $('#cheatCats').addEventListener('click', (e) => { const b = e.target.closest('[data-cat]'); if (b) { cheatCat = b.dataset.cat; renderCheat(); } });
 $('#cheatSearch').addEventListener('input', renderCheat);
@@ -719,8 +743,19 @@ function openShow(c) {
   $('#showJp').textContent = c.jp;
   $('#showKana').textContent = c.jp !== c.kana ? c.kana : '';
   $('#showKo').textContent = `${c.pron} · ${c.mean}`;
+  $('#showReply').innerHTML = c.reply ? `💬 대답: <b class="jp">${esc(c.reply[0])}</b><br>${esc(c.reply[1])} · ${esc(c.reply[2])}` : '';
+  drawFav();
   $('#showOverlay').classList.remove('hidden');
 }
+function drawFav() {
+  const on = S.fav.includes(showCard.id);
+  $('#showFav').textContent = on ? '⭐ 즐겨찾기 빼기' : '☆ 즐겨찾기';
+}
+$('#showFav').onclick = () => {
+  const id = showCard.id;
+  S.fav = S.fav.includes(id) ? S.fav.filter((x) => x !== id) : [...S.fav, id];
+  save(); drawFav(); renderCheat();
+};
 $('#showSpeak').onclick = () => showCard && speak(ttsText(showCard));
 function closeShow() { hush(); $('#showOverlay').classList.add('hidden'); }
 $('#showClose').onclick = closeShow;
@@ -788,7 +823,7 @@ $('#theme').onchange = (e) => { S.theme = e.target.value; save(); applyTheme(); 
 ['speakQ', 'autoPlay', 'sound'].forEach((k) => { $('#' + k).onchange = (e) => { S[k] = e.target.checked; if (k === 'speakQ') S.speakOffUntil = 0; save(); }; });
 $('#resetBtn').onclick = () => {
   if (!confirm('진도·스트릭·오답 노트를 모두 지울까요? 되돌릴 수 없어요.')) return;
-  const keep = { theme: S.theme, ttsRate: S.ttsRate, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, sound: S.sound, quiet: S.quiet };
+  const keep = { theme: S.theme, ttsRate: S.ttsRate, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, sound: S.sound, quiet: S.quiet, fav: S.fav };
   // 여행 준비로 넣어 둔 값은 진도가 아니므로 지우지 않는다
   ['tripSet', 'returnDate', 'travelMode', 'hotelName', 'hotelAddr', 'hotelTel', 'allergy', 'rate100'].forEach((k) => { if (S[k] != null) keep[k] = S[k]; });
   S = Object.assign(defaults(), keep); lastSwipe = null; srsInit(); save();
@@ -843,6 +878,7 @@ function rollDay() {
 }
 applyTheme();
 initQuiz();
+restoreDraft();
 rollDay();
 save();
 $('#toolClose').onclick = closeTool;
@@ -852,7 +888,7 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 
 let openedOn = todayStr();
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { hush(); stopListen(); return; }
+  if (document.hidden) { hush(); stopListen(); keepDraft(); return; }
   if (openedOn === todayStr() || Q || RP) return;
   openedOn = todayStr(); // 켜 둔 채 날짜가 바뀐 경우
   rollDay(); save();

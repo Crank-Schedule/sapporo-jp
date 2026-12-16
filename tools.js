@@ -32,9 +32,16 @@ function renderTrainer(box) {
   const menuIds = Object.keys(CARDS).filter((id) => CARDS[id].menu);
   const menuLearned = menuIds.filter((id) => S.srs[id] && S.srs[id].box >= 2).length;
   const lv = S.priceLevel || 'easy';
+  const clerkIds = Object.keys(CARDS).filter((id) => CARDS[id].clerk), clerkDone = clerkIds.filter((id) => S.srs[id] && S.srs[id].box >= 2).length;
   box.innerHTML = `
-    <div class="sec-title">✍️ 글자 · 메뉴판 · 금액</div>
+    <div class="sec-title">✍️ 점원 말 · 글자 · 메뉴판 · 금액</div>
     <div class="trainer">
+      <div class="tr-card">
+        <div class="tr-head"><b>점원 말 알아듣기</b></div>
+        <p class="tr-desc">만석·현금만·포장 여부처럼 가게와 역에서 듣는 말 ${clerkIds.length}개. 대답도 같이 알려 줘요</p>
+        <div class="tr-meter"><div class="mini-bar"><i style="width:${(clerkDone / clerkIds.length) * 100}%"></i></div><span>익힌 말 ${clerkDone}/${clerkIds.length}</span></div>
+        <div class="row-btns"><button class="big-btn ghost" id="clerkListBtn">📋 목록</button><button class="big-btn" id="clerkQuizBtn">${noListen() ? '✏️' : '👂'} 10문제</button></div>
+      </div>
       <div class="tr-card">
         <div class="tr-head"><b>글자 트레이너</b>
           <div class="seg">${[['h', 'ひらがな'], ['k', 'カタカナ']].map(([k, t]) => `<button class="${script === k ? 'on' : ''}" data-script="${k}">${t}</button>`).join('')}</div>
@@ -56,6 +63,8 @@ function renderTrainer(box) {
         <button class="big-btn" id="priceQuizBtn">${noListen() ? '✏️' : '🎧'} 10문제</button>
       </div>
     </div>`;
+  box.querySelector('#clerkQuizBtn').onclick = startClerkQuiz;
+  box.querySelector('#clerkListBtn').onclick = () => { cheatCat = '점원 말'; $('#cheatSearch').value = ''; showView('cheat'); };
   box.querySelectorAll('[data-script]').forEach((b) => (b.onclick = () => { S.kanaScript = b.dataset.script; save(); renderTrainer(box); }));
   box.querySelectorAll('[data-set]').forEach((b) => (b.onclick = () => { S.kanaSet = b.dataset.set; save(); renderTrainer(box); }));
   box.querySelectorAll('[data-lv]').forEach((b) => (b.onclick = () => { S.priceLevel = b.dataset.lv; save(); renderTrainer(box); }));
@@ -74,19 +83,27 @@ function pickKana(pool, n) {
   const score = (c) => { const r = (S.kana || {})[c.id] || { ok: 0, ng: 0 }; return Math.min(r.ok, 6) - Math.min(r.ng, 4) * 1.5 + Math.random() * 3; };
   return weakest(pool, score, n).map((c) => c.id);
 }
-function pickMenu(n) {
+function pickBy(test, n) {
   const score = (id) => (S.srs[id] ? S.srs[id].box * 2 - Math.min(S.srs[id].ng, 4) : -1) + Math.random() * 3;
-  return weakest(Object.keys(CARDS).filter((id) => CARDS[id].menu), score, n);
+  return weakest(Object.keys(CARDS).filter((id) => test(CARDS[id])), score, n);
+}
+const pickMenu = (n) => pickBy((c) => c.menu, n);
+const pickClerk = (n) => pickBy((c) => c.clerk, n);
+function startClerkQuiz() {
+  const pick = () => pickClerk(10);
+  startQuiz({ title: '점원 말 알아듣기', ids: pick(), regen: () => ({ ids: pick() }) });
 }
 function startMix() {
   const build = () => {
     const due = shuffle(dueIds()).slice(0, 7);
     const more = shuffle(learnedIds().filter((id) => !due.includes(id))).slice(0, 7 - due.length);
     const script = S.kanaScript || 'h';
-    const kana = pickKana(Object.values(kanaCards()).filter((c) => c.script === script && c.set === 'basic'), 4);
+    const kana = pickKana(Object.values(kanaCards()).filter((c) => c.script === script && c.set === 'basic'), 3);
     const sent = [...due, ...more];
-    const menu = pickMenu(2 + 7 - sent.length).filter((id) => !sent.includes(id));
-    return { ids: [...sent, ...kana, ...menu], extraItems: priceItems(S.priceLevel || 'easy', 2) };
+    const fresh = (list, n) => list.filter((id) => !sent.includes(id)).slice(0, n);
+    const clerk = fresh(pickClerk(20), 2);
+    const menu = fresh(pickMenu(20), 1 + 7 - sent.length);
+    return { ids: [...sent, ...kana, ...menu, ...clerk], extraItems: priceItems(S.priceLevel || 'easy', 2) };
   };
   startQuiz(Object.assign({ title: QUIET[quietKey()].mix, regen: build }, build()));
 }
