@@ -32,6 +32,15 @@ function srsMark(id, ok) {
 }
 const learnedIds = () => Object.keys(S.srs).filter((id) => CARDS[id]);
 const dueIds = () => learnedIds().filter((id) => S.srs[id].due <= todayStr());
+// 복습할 때가 된 것 중 급한 순서로 n개: 간격에 비해 많이 밀린 것, 메뉴 단어보다 문장을 먼저
+function dueTop(n, test = () => true) {
+  const t = todayStr();
+  const score = (id) => {
+    const r = S.srs[id], c = CARDS[id];
+    return -(dayDiff(r.due, t) + 1) / (SRS_DAYS[r.box] + 1) - (c.menu ? 0 : 0.5) - Math.random() * 0.3;
+  };
+  return weakest(dueIds().filter((id) => test(id)), score, n);
+}
 const masteredCount = () => learnedIds().filter((id) => S.srs[id].box >= 4).length;
 function addXp(n, t = todayStr()) { S.xp += n; S.xpByDay[t] = (S.xpByDay[t] || 0) + n; }
 const todayXp = () => (S.xpByDay && S.xpByDay[todayStr()]) || 0;
@@ -101,7 +110,22 @@ const PRICE_LEVELS = {
   hard: { name: '어려움 · 1만~5만 엔', gen: () => (100 + Math.floor(Math.random() * 400)) * 100 + (Math.random() < 0.5 ? 0 : 50) },
 };
 const newPriceId = (level) => `p:${level}:${PRICE_LEVELS[level].gen()}`;
+// 시간 듣기: 4·7·9시처럼 읽는 법이 특별한 것까지
+const HOUR_KANA = ['', 'いちじ', 'にじ', 'さんじ', 'よじ', 'ごじ', 'ろくじ', 'しちじ', 'はちじ', 'くじ', 'じゅうじ', 'じゅういちじ', 'じゅうにじ'];
+const MIN_KANA = { 0: '', 5: 'ごふん', 10: 'じゅっぷん', 15: 'じゅうごふん', 20: 'にじゅっぷん', 30: 'さんじゅっぷん', 40: 'よんじゅっぷん', 45: 'よんじゅうごふん', 50: 'ごじゅっぷん' };
+const HOUR_NEAR = { 1: [7, 8], 7: [1, 11], 4: [1, 10], 9: [6, 10], 10: [9, 4], 11: [1, 12], 12: [2, 11], 2: [12, 5], 3: [4, 1], 5: [9, 6], 6: [9, 5], 8: [7, 1] };
+const koTime = (h, m) => `${h}시${m ? ` ${m}분` : ''}`;
+const sample = (a) => a[Math.floor(Math.random() * a.length)];
+const timeItems = (n) => shuffle(Object.keys(HOUR_NEAR)).slice(0, n).map((h) => makeItem(`t:${h}:${sample(Object.keys(MIN_KANA))}`, 'tread'));
+function timeOthers(c) {
+  const h2 = shuffle(HOUR_NEAR[c.h]), m2 = shuffle(Object.keys(MIN_KANA).map(Number).filter((m) => m !== c.m));
+  return [koTime(h2[0], c.m), koTime(c.h, m2[0]), koTime(h2[1], m2[1])];
+}
 function getCard(id) {
+  if (id.startsWith('t:')) {
+    const [h, m] = id.split(':').slice(1).map(Number);
+    return { id, jp: `${h}時${m ? `${m}分` : ''}`, kana: HOUR_KANA[h] + MIN_KANA[m], pron: '', mean: koTime(h, m), time: true, h, m };
+  }
   if (id.startsWith('k:')) return kanaCards()[id];
   if (id.startsWith('p:')) {
     const [, level, n] = id.split(':'), v = Number(n);
@@ -166,6 +190,7 @@ function typesFor(card) {
 function allTypes(card) {
   if (card.kanaItem) return ['kread', 'kread', 'kpick', 'klisten'];
   if (card.price) return ['price'];
+  if (card.time) return ['tlisten', 'tread'];
   if (card.menu) return ['meaning', 'pron', 'reverse', 'listen'];
   if (card.clerk) return ['meaning', 'listen', 'listen', 'reverse']; // 점원 말은 알아듣기 위주
   const t = ['meaning', 'reverse', 'listen', 'pron'];
@@ -292,6 +317,11 @@ function renderQ() {
     h += `<div class="q-label">듣고 글자를 고르세요 <small>(${c.script === 'h' ? '히라가나' : '가타카나'})</small></div>
       <div class="q-prompt"><button class="q-audio big" data-say>🔊</button></div>`;
     answer = c.jp; opts = shuffle([c.jp, ...kanaOthers(c, 'jp', 3)]); autoSay = true;
+  } else if (it.type === 'tlisten' || it.type === 'tread') {
+    const ear = it.type === 'tlisten';
+    h += `<div class="q-label">${ear ? '몇 시인지 듣고 고르세요' : '몇 시일까요?'}</div>
+      <div class="q-prompt">${ear ? '<button class="q-audio big" data-say>🔊</button><button class="q-audio slow" data-slow>🐢 천천히</button>' : `<div class="q-kana jp">${esc(c.kana)}</div>`}</div>`;
+    answer = c.mean; opts = shuffle([c.mean, ...timeOthers(c)]); autoSay = ear;
   } else if (it.type === 'price') {
     Q.input = '';
     h += (noListen() ? `<div class="q-label">금액을 읽고 숫자로 입력하세요</div>
@@ -383,6 +413,7 @@ function renderQ() {
 
 function showResult(ok) {
   Q.answered = true;
+  $('#toast').classList.add('hidden'); // 안내 말풍선이 정답을 가리지 않게
   Q.seen.add(Q.items[Q.i].id);
   const it = Q.items[Q.i], c = getCard(it.id);
   feedbackFx(ok);
@@ -497,7 +528,7 @@ function renderTest() {
         <span class="tb-ico">▶️</span><span><b>${QUIET[quietKey()].mix} · 15문제</b><small>복습 문장 + 글자 + 메뉴판 + 금액을 알아서 섞어요. 끝나면 '새 문제로 또'로 계속 반복</small></span>
       </button>
       <button class="test-big" data-t="due" ${due ? '' : 'disabled'}>
-        <span class="tb-ico">🔁</span><span><b>오늘의 복습 테스트</b><small>${due ? `복습할 때가 된 문장 ${due}개 · 맞히면 다음 복습이 1→2→4→7→15일 뒤로` : '오늘 복습할 문장 끝! 아래 랜덤 테스트로 더 해요'}</small></span>
+        <span class="tb-ico">🔁</span><span><b>오늘의 복습 테스트</b><small>${due ? `${due > 15 ? `밀린 ${due}개 중 급한 15개부터` : `복습할 때가 된 문장 ${due}개`} · 맞히면 다음 복습이 1→2→4→7→15일 뒤로` : '오늘 복습할 문장 끝! 아래 랜덤 테스트로 더 해요'}</small></span>
       </button>
       <button class="test-big" data-t="random" ${learned >= 4 ? '' : 'disabled'}>
         <span class="tb-ico">🎲</span><span><b>랜덤 테스트</b><small>${learned >= 4 ? '배운 문장 중 10문제 · 원할 때마다 계속' : '카드를 4장 이상 넘기면 열려요'}</small></span>
@@ -518,7 +549,7 @@ function renderTest() {
 
   const go = (title, pick, extra = {}) => startQuiz(Object.assign({ title, regen: () => ({ ids: pick() }), ids: pick() }, extra));
   view.querySelector('[data-t=mix]').onclick = startMix;
-  view.querySelector('[data-t=due]').onclick = () => go('복습 테스트', () => shuffle(dueIds()).slice(0, 15));
+  view.querySelector('[data-t=due]').onclick = () => go('복습 테스트', () => dueTop(15));
   view.querySelector('[data-t=random]').onclick = () => go('랜덤 테스트', () => shuffle(learnedIds()).slice(0, 10));
   view.querySelector('[data-t=wrong]').onclick = () => go('오답 테스트', () => shuffle(S.wrong.filter((id) => CARDS[id])).slice(0, 15), { mode: 'wrong' });
   view.querySelector('[data-t=weak]').onclick = () => go('약점 집중', () => {

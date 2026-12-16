@@ -748,8 +748,8 @@ main { flex: 1; overflow: hidden; position: relative; }
   #view-test #trainerBox { grid-row: 4; }
 }
 .picking #meArea, .picking .countdown { display: none; }
-.picking .row-btns { display: flex; }
-.picking .row-btns .big-btn { flex: 1; padding-left: 6px; padding-right: 6px; font-size: 14px; white-space: nowrap; }
+.chat .row-btns { display: flex; }
+.chat .row-btns .big-btn { flex: 1; padding-left: 6px; padding-right: 6px; font-size: 14px; white-space: nowrap; }
 @media (max-width: 559px) { .picking .q-opt { padding-top: 8px; padding-bottom: 8px; } .picking .q-opts { gap: 8px; } }
 
 /* ── 진도 안내 · 즐겨찾기 · 초록 버튼 글자 또렷하게 ── */
@@ -766,4 +766,18 @@ main { flex: 1; overflow: hidden; position: relative; }
   #stack .done-box { gap: 8px; padding-top: 12px; padding-bottom: 12px; }
   #stack .done-box .big { display: none; }
   #stack .done-box .big-btn { padding-top: 10px; padding-bottom: 10px; }
+}
+
+.name-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.name-row .field { min-width: 0; }
+.name-row .txt { width: 100%; min-width: 0; }
+
+[data-theme=dark] { color-scheme: dark; }
+[data-theme=light] { color-scheme: light; }
+#meArea:empty, .practice .countdown { display: none; }
+@media (max-height: 700px) {
+  .chat { gap: 8px; }
+  .chat .mic-big { width: 60px; height: 60px; font-size: 26px; }
+  .chat .hint-box { padding-top: 8px; padding-bottom: 8px; }
+  .chat .big-btn { padding-top: 9px; padding-bottom: 9px; }
 }

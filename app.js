@@ -52,6 +52,20 @@ CHEAT_EXTRA.forEach((c, i) => {
   const id = `x-${i}`;
   CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: false, cat: c[4], extra: true };
 });
+// 예약 이름을 바꾸면 체크인 문장과 호텔 롤플레잉에 같이 반영한다 (원본은 キム)
+const nameSlots = [];
+Object.values(CARDS).filter((c) => c.kana.includes('キム')).forEach((c) => nameSlots.push([c, { ...c }]));
+ROLEPLAY.forEach((s) => s.turns.forEach((t) => t.ok.filter((o) => o[1].includes('キム')).forEach((o) => nameSlots.push([o, o.slice()]))));
+function applyName() {
+  const ko = S.nameKo || '', kana = S.nameKana || 'キム';
+  nameSlots.forEach(([o, base]) => Object.keys(base).forEach((k) => {
+    if (typeof base[k] !== 'string') return;
+    let v = base[k].replace('キム', kana);
+    if (S.nameKana && ko) v = v.replace('키무', ko).replace('예약한 김', `예약한 ${ko}`);
+    o[k] = v;
+  }));
+}
+applyName();
 const dayById = (n) => CURRICULUM.find((d) => d.day === n);
 const shuffle = (a) => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
@@ -60,7 +74,8 @@ function deckIds(day) {
   if (!d.review) return d.cards.map((_, i) => `${day}-${i}`);
   const pool = Object.values(CARDS).filter((c) => !c.extra && d.review.includes(c.week)).map((c) => c.id);
   const n = d.review.length > 1 ? 12 : 10;
-  return shuffle(pool).slice(0, n);
+  const due = dueTop(n, (id) => pool.includes(id)); // 복습할 때가 된 문장부터
+  return shuffle([...due, ...shuffle(pool.filter((id) => !due.includes(id)))].slice(0, n));
 }
 const currentDay = () => (CURRICULUM.find((d) => !S.completed[d.day]) || CURRICULUM[CURRICULUM.length - 1]).day;
 
@@ -408,7 +423,7 @@ function markStudiedToday() {
 function startDayQuiz(day) {
   const d = dayById(day);
   const ids = (S.session && S.session.key === sessionKey(day) && S.session.ids) || deckIds(day);
-  const pickExtra = () => shuffle(dueIds().filter((id) => !ids.includes(id))).slice(0, 4);
+  const pickExtra = () => dueTop(5, (id) => !ids.includes(id));
   // Day 5(가격) 이후로는 매일 금액 듣기 2문제를 섞는다
   const prices = () => (day >= 5 ? priceItems(day >= 12 ? 'mid' : 'easy', 2) : []);
   startQuiz({
@@ -452,7 +467,7 @@ function renderDone() {
       <p>🔥 연속 ${streakCount()}일 · 오늘 ${todayXp()} XP<br>${allDone ? '28일 과정 끝! 테스트 탭과 3초 모의고사로 유지하세요.' : `다음은 Day ${next} · ${dayById(next).title}`}</p>
       ${plan}
       ${!allDone && next !== day ? `<button class="big-btn ${due && !(pc && pc.more) ? 'ghost' : ''}" id="nextDayBtn">Day ${next} 하기</button>` : ''}
-      ${due ? `<button class="big-btn ${pc && pc.more ? 'ghost' : ''}" id="doneDueBtn">🔁 복습 ${due}개 하기</button>` : ''}
+      ${due ? `<button class="big-btn ${pc && pc.more ? 'ghost' : ''}" id="doneDueBtn">🔁 복습 ${Math.min(due, 15)}개 하기</button>` : ''}
       <div class="row-btns"><button class="big-btn ghost" id="quizAgainBtn">📝 시험 다시</button><button class="big-btn ghost" id="redoBtn">🃏 카드 다시</button></div>
     </div>` : `
     <div class="done-box">
@@ -484,7 +499,7 @@ $('#dayStrip').addEventListener('click', (e) => {
 });
 $('#wrongBtn').onclick = () => selectDay(S.selDay === 'wrong' ? currentDay() : 'wrong');
 $('#dueBtn').onclick = () => {
-  const pick = () => shuffle(dueIds()).slice(0, 15);
+  const pick = () => dueTop(15);
   if (!dueIds().length) return toast('오늘 복습할 문장이 없어요. 테스트 탭에서 랜덤 테스트!');
   startQuiz({ title: '복습 테스트', ids: pick(), regen: () => ({ ids: pick() }) });
 };
@@ -526,7 +541,7 @@ const PICK_POOL = [['izakaya', '一人です'], ['izakaya', '予約していま�
   ['jingis', '二人前ください'], ['jingis', '焼き方を教えてください'], ['kaikei', '別々でお願いします'], ['kaikei', 'カードで払います'],
   ['conbini', '袋をください'], ['conbini', '持っていません'], ['station', '札幌駅まで'], ['station', 'トイレはどこですか'],
   ['shop', '見ているだけです'], ['shop', 'パスポートです']];
-const PICK_AVOID = { order: ['jingis'], jingis: ['order'], kaikei: ['conbini', 'shop'], conbini: ['kaikei'], station: ['shop'], shop: ['station', 'conbini', 'kaikei'] };
+const PICK_AVOID = { order: ['jingis'], jingis: ['order'], kaikei: ['conbini', 'shop'], conbini: ['kaikei'], hotel: ['izakaya', 'conbini', 'shop'], cafe: ['order', 'jingis', 'conbini', 'kaikei'], taxi: ['station', 'kaikei', 'conbini'], station: ['shop'], shop: ['station', 'conbini', 'kaikei'] };
 function pickAnswers(t) {
   const scene = ROLEPLAY.find((s) => s.turns.includes(t)).id;
   const skip = [scene, ...(PICK_AVOID[scene] || [])];
@@ -562,7 +577,7 @@ function renderTurn() {
   const t = RP.turns[RP.i], pick = noSpeak(), mute = noListen();
   const opts = pick ? pickAnswers(t) : null;
   roleView.innerHTML = `
-    <div class="chat ${pick ? 'picking' : ''}">
+    <div class="chat ${pick ? 'picking' : RP.exam ? '' : 'practice'}">
       <div class="chat-head"><b>${RP.title}</b><span class="card-num">${RP.i + 1}/${RP.turns.length}${RP.exam ? ` · 정답 ${RP.score}` : ''}</span></div>
       ${bubbleClerk(t, !RP.exam, RP.exam && pick && !mute)}
       <div id="meArea"></div>
@@ -577,9 +592,9 @@ function renderTurn() {
       <div class="row-btns">
         ${mute ? '' : '<button class="big-btn ghost" id="rpReplay">🔊 다시 듣기</button>'}
         <button class="big-btn ghost" id="rpSkip">${RP.exam ? '모르겠어요 →' : '다음 →'}</button>
-        ${pick ? '<button class="big-btn ghost" id="rpQuit">그만하기</button>' : ''}
+        <button class="big-btn ghost" id="rpQuit">그만하기</button>
       </div>
-      ${pick ? '' : '<button class="big-btn ghost" id="rpQuit">그만하기</button>'}
+
     </div>`;
   roleView.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => speak(b.dataset.say)));
   // 질문을 다시 듣거나 다른 화면으로 가면 이전 재생의 뒷처리는 무시한다
@@ -793,6 +808,7 @@ $('#hidePron').onchange = (e) => {
 function openSettings() {
   $('#tripDate').value = S.tripDate;
   $('#returnDate').value = S.returnDate || addDays(S.tripDate, 6);
+  $('#nameKo').value = S.nameKo || ''; $('#nameKana').value = S.nameKana || '';
   $('#travelMode').value = S.travelMode || 'auto';
   $('#ttsRate').value = S.ttsRate; $('#rateVal').textContent = `×${S.ttsRate}`;
   $('#theme').value = S.theme;
@@ -811,12 +827,19 @@ $('#ddayBtn').onclick = openSettings;
 function closeSettings() {
   $('#settingsOverlay').classList.add('hidden');
   S.tripSet = true; save(); // 설정을 열어 출국일을 한 번 봤으면 더 묻지 않는다
-  renderTop();
+  const tab = document.querySelector('.tab.active').dataset.view;
+  if (tab === 'learn' || tab === 'cheat') showView(tab); else renderTop(); // 날짜·이름 변경을 바로 반영
 }
 $('#settingsClose').onclick = closeSettings;
 $('#settingsOverlay').onclick = (e) => { if (e.target.id === 'settingsOverlay') closeSettings(); };
 $('#tripDate').onchange = (e) => { if (e.target.value) { S.tripDate = e.target.value; if (S.returnDate && S.returnDate < S.tripDate) S.returnDate = null; $('#returnDate').value = S.returnDate || addDays(S.tripDate, 6); save(); renderTop(); } };
 $('#returnDate').onchange = (e) => { S.returnDate = e.target.value || null; save(); renderTop(); };
+$('#nameKo').oninput = (e) => {
+  S.nameKo = e.target.value.trim();
+  S.nameKana = $('#nameKana').value = SURNAMES[S.nameKo[0]] || '';
+  applyName(); save();
+};
+$('#nameKana').oninput = (e) => { S.nameKana = toKata(e.target.value.trim()); applyName(); save(); };
 $('#travelMode').onchange = (e) => { S.travelMode = e.target.value; save(); renderTop(); };
 $('#ttsRate').oninput = (e) => { S.ttsRate = Number(e.target.value); $('#rateVal').textContent = `×${S.ttsRate}`; save(); };
 $('#theme').onchange = (e) => { S.theme = e.target.value; save(); applyTheme(); };
@@ -825,7 +848,7 @@ $('#resetBtn').onclick = () => {
   if (!confirm('진도·스트릭·오답 노트를 모두 지울까요? 되돌릴 수 없어요.')) return;
   const keep = { theme: S.theme, ttsRate: S.ttsRate, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, sound: S.sound, quiet: S.quiet, fav: S.fav };
   // 여행 준비로 넣어 둔 값은 진도가 아니므로 지우지 않는다
-  ['tripSet', 'returnDate', 'travelMode', 'hotelName', 'hotelAddr', 'hotelTel', 'allergy', 'rate100'].forEach((k) => { if (S[k] != null) keep[k] = S[k]; });
+  ['tripSet', 'nameKo', 'nameKana', 'returnDate', 'travelMode', 'hotelName', 'hotelAddr', 'hotelTel', 'allergy', 'rate100'].forEach((k) => { if (S[k] != null) keep[k] = S[k]; });
   S = Object.assign(defaults(), keep); lastSwipe = null; srsInit(); save();
   $('#settingsOverlay').classList.add('hidden');
   showView('learn');

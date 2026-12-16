@@ -57,10 +57,10 @@ function renderTrainer(box) {
         <div class="row-btns"><button class="big-btn ghost" id="menuListBtn">📋 단어 보기</button><button class="big-btn" id="menuQuizBtn">✏️ 10문제</button></div>
       </div>
       <div class="tr-card">
-        <div class="tr-head"><b>${noListen() ? '금액 읽기' : '금액 듣기'}</b></div>
-        <p class="tr-desc">${noListen() ? '히라가나로 적힌 금액을 읽고 숫자로 입력' : '계산대에서 점원이 말하는 금액을 듣고 숫자로 입력'}</p>
+        <div class="tr-head"><b>${noListen() ? '금액 · 시간 읽기' : '금액 · 시간 듣기'}</b></div>
+        <p class="tr-desc">${noListen() ? '히라가나로 적힌 금액과 시간을 읽고 맞히기' : '계산대에서 듣는 금액, 열차·조식·체크아웃 시간 알아듣기'}</p>
         <div class="tr-chips">${Object.entries(PRICE_LEVELS).map(([k, d]) => `<button class="chip ${lv === k ? 'on' : ''}" data-lv="${k}">${d.name}</button>`).join('')}</div>
-        <button class="big-btn" id="priceQuizBtn">${noListen() ? '✏️' : '🎧'} 10문제</button>
+        <div class="row-btns"><button class="big-btn" id="timeQuizBtn">🕐 시간 10문제</button><button class="big-btn" id="priceQuizBtn">💴 금액 10문제</button></div>
       </div>
     </div>`;
   box.querySelector('#clerkQuizBtn').onclick = startClerkQuiz;
@@ -72,6 +72,7 @@ function renderTrainer(box) {
   $('#kanaQuizBtn').onclick = startKanaQuiz;
   $('#menuQuizBtn').onclick = startMenuQuiz;
   $('#menuListBtn').onclick = () => { cheatCat = '메뉴판'; $('#cheatSearch').value = ''; showView('cheat'); };
+  $('#timeQuizBtn').onclick = () => startQuiz({ title: '시간 듣기', items: timeItems(10), regen: () => ({ items: timeItems(10) }) });
   $('#priceQuizBtn').onclick = () => startPriceQuiz(S.priceLevel || 'easy');
 }
 
@@ -95,15 +96,16 @@ function startClerkQuiz() {
 }
 function startMix() {
   const build = () => {
-    const due = shuffle(dueIds()).slice(0, 7);
-    const more = shuffle(learnedIds().filter((id) => !due.includes(id))).slice(0, 7 - due.length);
+    // 밀린 복습이 많으면 새 단어 대신 복습으로 채운다
+    const due = dueTop(dueIds().length > 20 ? 11 : 7);
+    const fresh = (list, n) => list.filter((id) => !ids.includes(id)).slice(0, Math.max(0, n));
+    const ids = [...due];
+    ids.push(...fresh(shuffle(learnedIds()), 7 - ids.length));
+    ids.push(...fresh(pickClerk(34), Math.min(2, 10 - ids.length)));
+    ids.push(...fresh(pickMenu(48), 10 - ids.length));
     const script = S.kanaScript || 'h';
-    const kana = pickKana(Object.values(kanaCards()).filter((c) => c.script === script && c.set === 'basic'), 3);
-    const sent = [...due, ...more];
-    const fresh = (list, n) => list.filter((id) => !sent.includes(id)).slice(0, n);
-    const clerk = fresh(pickClerk(20), 2);
-    const menu = fresh(pickMenu(20), 1 + 7 - sent.length);
-    return { ids: [...sent, ...kana, ...menu, ...clerk], extraItems: priceItems(S.priceLevel || 'easy', 2) };
+    ids.push(...pickKana(Object.values(kanaCards()).filter((c) => c.script === script && c.set === 'basic'), 13 - ids.length));
+    return { ids, extraItems: [...priceItems(S.priceLevel || 'easy', 1), ...timeItems(1)] };
   };
   startQuiz(Object.assign({ title: QUIET[quietKey()].mix, regen: build }, build()));
 }
