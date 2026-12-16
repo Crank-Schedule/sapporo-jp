@@ -50,10 +50,10 @@ function renderTrainer(box) {
         <div class="row-btns"><button class="big-btn ghost" id="menuListBtn">📋 단어 보기</button><button class="big-btn" id="menuQuizBtn">✏️ 10문제</button></div>
       </div>
       <div class="tr-card">
-        <div class="tr-head"><b>금액 듣기</b></div>
-        <p class="tr-desc">계산대에서 점원이 말하는 금액을 듣고 숫자로 입력</p>
+        <div class="tr-head"><b>${noListen() ? '금액 읽기' : '금액 듣기'}</b></div>
+        <p class="tr-desc">${noListen() ? '히라가나로 적힌 금액을 읽고 숫자로 입력' : '계산대에서 점원이 말하는 금액을 듣고 숫자로 입력'}</p>
         <div class="tr-chips">${Object.entries(PRICE_LEVELS).map(([k, d]) => `<button class="chip ${lv === k ? 'on' : ''}" data-lv="${k}">${d.name}</button>`).join('')}</div>
-        <button class="big-btn" id="priceQuizBtn">🎧 10문제</button>
+        <button class="big-btn" id="priceQuizBtn">${noListen() ? '✏️' : '🎧'} 10문제</button>
       </div>
     </div>`;
   box.querySelectorAll('[data-script]').forEach((b) => (b.onclick = () => { S.kanaScript = b.dataset.script; save(); renderTrainer(box); }));
@@ -88,7 +88,7 @@ function startMix() {
     const menu = pickMenu(2 + 7 - sent.length).filter((id) => !sent.includes(id));
     return { ids: [...sent, ...kana, ...menu], extraItems: priceItems(S.priceLevel || 'easy', 2) };
   };
-  startQuiz(Object.assign({ title: '오늘의 믹스', regen: build }, build()));
+  startQuiz(Object.assign({ title: QUIET[quietKey()].mix, regen: build }, build()));
 }
 
 function startKanaQuiz() {

@@ -291,7 +291,7 @@ function renderStack() {
   el.innerHTML = cardHTML(c, done + 1, s.total);
   stack.appendChild(el);
   bindCard(el, c);
-  if (S.autoPlay) setTimeout(() => speak(ttsText(c)), 150);
+  if (S.autoPlay && !noListen()) setTimeout(() => speak(ttsText(c)), 150);
 }
 
 function bindCard(el, c) {
@@ -474,35 +474,60 @@ let RP = null; // { scene, turns, i, exam, score, log }
 
 function renderRoleHome() {
   RP = null;
+  const [exam, examSub] = {
+    '': ['🎯 3초 음성 모의고사', '점원 질문 10개 랜덤 · 듣고 3초 안에 말하기 시작'],
+    speak: ['🎯 듣고 고르기 모의고사', '점원 질문 10개 랜덤 · 듣고 알맞은 대답 고르기'],
+    listen: ['🎯 읽고 말하기 모의고사', '점원 질문 10개 랜덤 · 읽고 바로 말하기'],
+    both: ['🎯 읽고 고르기 모의고사', '점원 질문 10개 랜덤 · 소리 없이 알맞은 대답 고르기'],
+  }[quietKey()];
   roleView.innerHTML = `
+    <div id="roleQuiet"></div>
     <button class="exam-btn" id="examBtn">
-      <b>🎯 3초 음성 모의고사</b>
-      <small>점원 질문 10개 랜덤 · 듣고 3초 안에 말하기 시작</small>
+      <b>${exam}</b>
+      <small>${examSub}</small>
     </button>
-    <div class="sec-title">상황별 연습 (힌트 보면서 천천히)</div>
+    <div class="sec-title">상황별 연습 ${noSpeak() ? '(뜻 보면서 대답 고르기)' : '(힌트 보면서 천천히)'}</div>
     <div class="scene-grid">
       ${ROLEPLAY.map((s) => `
         <button class="scene" data-scene="${s.id}">
           <span class="ico">${s.icon}</span><b>${s.name}</b><small>질문 ${s.turns.length}개</small>
         </button>`).join('')}
     </div>`;
+  quietBox($('#roleQuiet'), renderRoleHome);
   $('#examBtn').onclick = () => startRole(null);
   roleView.querySelectorAll('[data-scene]').forEach((b) => (b.onclick = () => startRole(b.dataset.scene)));
 }
 
-function startRole(sceneId) {
-  if (sceneId) {
+// 고르기 보기: 다른 상황의 대답을 섞되, 그 질문에도 말이 되는 상황은 뺀다 (정답이 둘이 되지 않게)
+const PICK_POOL = [['izakaya', '一人です'], ['izakaya', '予約していません'], ['order', '生ビール一つください'], ['order', '辛さは三番でお願いします'],
+  ['jingis', '二人前ください'], ['jingis', '焼き方を教えてください'], ['kaikei', '別々でお願いします'], ['kaikei', 'カードで払います'],
+  ['conbini', '袋をください'], ['conbini', '持っていません'], ['station', '札幌駅まで'], ['station', 'トイレはどこですか'],
+  ['shop', '見ているだけです'], ['shop', 'パスポートです']];
+const PICK_AVOID = { order: ['jingis'], jingis: ['order'], kaikei: ['conbini', 'shop'], conbini: ['kaikei'], station: ['shop'], shop: ['station', 'conbini', 'kaikei'] };
+function pickAnswers(t) {
+  const scene = ROLEPLAY.find((s) => s.turns.includes(t)).id;
+  const skip = [scene, ...(PICK_AVOID[scene] || [])];
+  const others = shuffle(PICK_POOL.filter(([s]) => !skip.includes(s))).slice(0, 3)
+    .map(([s, jp]) => ROLEPLAY.find((r) => r.id === s).turns.flatMap((x) => x.ok).find((o) => o[0] === jp));
+  return shuffle([shuffle(t.ok)[0], ...others]);
+}
+
+function startRole(sceneId, again) {
+  if (again) {
+    RP = { title: '🔁 틀린 질문 다시', turns: shuffle(again), i: 0, exam: true, score: 0, log: [] };
+  } else if (sceneId) {
     const sc = ROLEPLAY.find((s) => s.id === sceneId);
     RP = { title: `${sc.icon} ${sc.name}`, turns: sc.turns, i: 0, exam: false, score: 0, log: [] };
   } else {
     const all = ROLEPLAY.flatMap((s) => s.turns);
-    RP = { title: '🎯 3초 모의고사', turns: shuffle(all).slice(0, 10), i: 0, exam: true, score: 0, log: [] };
+    RP = { title: '🎯 모의고사', turns: shuffle(all).slice(0, 10), i: 0, exam: true, score: 0, log: [] };
   }
   renderTurn();
 }
 
-function bubbleClerk(t, showKo) {
-  return `<div class="bubble clerk"><div class="who">점원</div>
+function bubbleClerk(t, showKo, earOnly) {
+  return `<div class="bubble clerk ${earOnly ? 'ear-only' : ''}"><div class="who">점원</div>
+    ${earOnly ? '<div class="ear-note">👂 듣고 맞혀 보세요</div>' : ''}
     <div class="b-kana">${esc(t.q[1])}</div>
     ${t.q[0] !== t.q[1] ? `<div class="b-jp">${esc(t.q[0])}</div>` : ''}
     <div class="b-ko ${showKo ? '' : 'hidden'}" data-ko>${esc(t.q[2])}</div></div>`;
@@ -511,24 +536,27 @@ function bubbleClerk(t, showKo) {
 function renderTurn() {
   stopListen();
   if (RP.i >= RP.turns.length) return renderRoleResult();
-  const t = RP.turns[RP.i];
+  const t = RP.turns[RP.i], pick = noSpeak(), mute = noListen();
+  const opts = pick ? pickAnswers(t) : null;
   roleView.innerHTML = `
-    <div class="chat">
+    <div class="chat ${pick ? 'picking' : ''}">
       <div class="chat-head"><b>${RP.title}</b><span class="card-num">${RP.i + 1}/${RP.turns.length}${RP.exam ? ` · 정답 ${RP.score}` : ''}</span></div>
-      ${bubbleClerk(t, !RP.exam)}
+      ${bubbleClerk(t, !RP.exam, RP.exam && pick && !mute)}
       <div id="meArea"></div>
       <div class="countdown" id="countdown"></div>
-      <button class="mic-big" id="micBig" aria-label="말하기">🎤</button>
-      <div class="result" id="rpResult">${RP.exam ? '점원 질문이 끝나면 3초 안에 말하기 시작!' : '🎤 눌러서 대답해 보세요'}</div>
-      <div class="hint-box ${RP.exam ? 'hidden' : ''}" id="hintBox">
+      ${pick ? `<div class="q-opts" id="rpOpts">${opts.map((o, k) => `<button class="q-opt jp" data-k="${k}">${esc(o[1])}${RP.exam || S.hidePron ? '' : `<small>${esc(o[2])}</small>`}</button>`).join('')}</div>`
+    : '<button class="mic-big" id="micBig" aria-label="말하기">🎤</button>'}
+      <div class="result" id="rpResult">${pick ? '알맞은 대답을 고르세요' : !RP.exam ? '🎤 눌러서 대답해 보세요' : mute ? '읽고 바로 말해 보세요. 곧 마이크가 켜져요' : '점원 질문이 끝나면 3초 안에 말하기 시작!'}</div>
+      <div class="hint-box ${RP.exam || pick ? 'hidden' : ''}" id="hintBox">
         <div class="sec-title" style="margin:0">이렇게 대답할 수 있어요</div>
-        ${t.ok.map((o) => `<div class="h-item"><div><div class="h-kana">${esc(o[1])}</div><div class="h-pron">${S.hidePron ? '' : esc(o[2])}</div></div><button class="chip" data-say="${esc(o[0])}">🔊</button></div>`).join('')}
+        ${t.ok.map((o) => `<div class="h-item"><div><div class="h-kana">${esc(o[1])}</div><div class="h-pron">${S.hidePron ? '' : esc(o[2])}</div></div>${mute ? '' : `<button class="chip" data-say="${esc(o[0])}">🔊</button>`}</div>`).join('')}
       </div>
       <div class="row-btns">
-        <button class="big-btn ghost" id="rpReplay">🔊 다시 듣기</button>
+        ${mute ? '' : '<button class="big-btn ghost" id="rpReplay">🔊 다시 듣기</button>'}
         <button class="big-btn ghost" id="rpSkip">${RP.exam ? '모르겠어요 →' : '다음 →'}</button>
+        ${pick ? '<button class="big-btn ghost" id="rpQuit">그만하기</button>' : ''}
       </div>
-      <button class="big-btn ghost" id="rpQuit">그만하기</button>
+      ${pick ? '' : '<button class="big-btn ghost" id="rpQuit">그만하기</button>'}
     </div>`;
   roleView.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => speak(b.dataset.say)));
   // 질문을 다시 듣거나 다른 화면으로 가면 이전 재생의 뒷처리는 무시한다
@@ -536,14 +564,32 @@ function renderTurn() {
   let playId = 0;
   const play = async () => {
     const id = ++playId;
-    await speak(t.q[0]);
-    if (RP === run && run.i === turn && id === playId && run.exam && run.missed !== turn) answer(t, true);
+    if (mute) await new Promise((r) => setTimeout(r, 2500)); // 소리 대신 읽을 시간
+    else await speak(t.q[0]);
+    if (!pick && RP === run && run.i === turn && id === playId && run.exam && run.missed !== turn) answer(t, true);
   };
-  $('#rpReplay').onclick = play;
+  if (!mute) $('#rpReplay').onclick = play;
   $('#rpQuit').onclick = () => { stopListen(); hush(); renderRoleHome(); };
   $('#rpSkip').onclick = () => { if (run.exam) run.log.push({ t, ok: false }); run.i++; renderTurn(); };
-  $('#micBig').onclick = () => { playId++; answer(t, false); };
-  setTimeout(() => { if (RP === run && run.i === turn && !playId) play(); }, 350); // 점원이 먼저 말한다
+  if (pick) {
+    let done = false;
+    roleView.querySelectorAll('#rpOpts .q-opt').forEach((b) => (b.onclick = () => {
+      if (done || RP !== run) return;
+      done = true;
+      const ok = t.ok.includes(opts[b.dataset.k]);
+      b.classList.add(ok ? 'right' : 'wrongpick');
+      roleView.querySelectorAll('#rpOpts .q-opt').forEach((x) => { if (t.ok.includes(opts[x.dataset.k])) x.classList.add('right'); });
+      roleView.querySelector('.bubble.clerk').classList.remove('ear-only');
+      roleView.querySelector('[data-ko]').classList.remove('hidden');
+      feedbackFx(ok);
+      $('#rpResult').innerHTML = ok ? '<span class="ok">✅ 정답!</span>' : '<span class="ng">초록색이 알맞은 대답이에요</span>';
+      if (ok) return passTurn(t);
+      run.log.push({ t, ok: false });
+      $('#rpSkip').textContent = '계속 →';
+      $('#rpSkip').onclick = () => { run.i++; renderTurn(); }; // 틀리면 답을 볼 시간을 준다
+    }));
+  } else $('#micBig').onclick = () => { playId++; answer(t, false); };
+  setTimeout(() => { if (RP === run && run.i === turn && !playId) { if (!mute || (run.exam && !pick)) play(); } }, 350); // 점원이 먼저 말한다
 }
 
 // 한 질문 통과. 모의고사는 첫 시도에 맞힌 것만 점수로 친다
@@ -631,9 +677,11 @@ function renderRoleResult() {
       <h3>${RP.score} / ${RP.turns.length} 정답 (${pct}%)</h3>
       <p>${pct >= 70 ? '삿포로 점원 상대 가능! 오늘 학습으로 기록했어요.' : '70% 넘으면 오늘 학습으로 기록돼요.'}</p>
       ${missed.length ? `<p style="font-size:13px">틀린 질문: ${missed.map((m) => esc(m.t.q[2])).join(' · ')}</p>` : ''}
-      <button class="big-btn" id="rpAgain">한 번 더</button>
+      ${missed.length ? `<button class="big-btn" id="rpMissed">🔁 틀린 ${missed.length}개만 다시</button>` : ''}
+      <button class="big-btn ${missed.length ? 'ghost' : ''}" id="rpAgain">🎲 새 질문으로 또</button>
       <button class="big-btn ghost" id="rpBack">상황 목록으로</button>
     </div>`;
+  if (missed.length) $('#rpMissed').onclick = () => startRole(null, missed.map((m) => m.t));
   $('#rpAgain').onclick = () => startRole(null);
   $('#rpBack').onclick = renderRoleHome;
 }
@@ -740,7 +788,7 @@ $('#theme').onchange = (e) => { S.theme = e.target.value; save(); applyTheme(); 
 ['speakQ', 'autoPlay', 'sound'].forEach((k) => { $('#' + k).onchange = (e) => { S[k] = e.target.checked; if (k === 'speakQ') S.speakOffUntil = 0; save(); }; });
 $('#resetBtn').onclick = () => {
   if (!confirm('진도·스트릭·오답 노트를 모두 지울까요? 되돌릴 수 없어요.')) return;
-  const keep = { theme: S.theme, ttsRate: S.ttsRate, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, sound: S.sound };
+  const keep = { theme: S.theme, ttsRate: S.ttsRate, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, sound: S.sound, quiet: S.quiet };
   // 여행 준비로 넣어 둔 값은 진도가 아니므로 지우지 않는다
   ['tripSet', 'returnDate', 'travelMode', 'hotelName', 'hotelAddr', 'hotelTel', 'allergy', 'rate100'].forEach((k) => { if (S[k] != null) keep[k] = S[k]; });
   S = Object.assign(defaults(), keep); lastSwipe = null; srsInit(); save();

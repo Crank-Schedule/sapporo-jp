@@ -728,3 +728,26 @@ main { flex: 1; overflow: hidden; position: relative; }
   position: sticky; bottom: 0; z-index: 1; margin: 0 -20px; background: var(--surface);
   padding: 10px 20px calc(16px + env(safe-area-inset-bottom));
 }
+
+/* ── 지금 상황 (말하기·듣기 못 할 때) ── */
+#quietBox, #roleQuiet { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.quiet-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.quiet-opts button {
+  padding: 11px 6px; border-radius: 12px; font-size: 14px; white-space: nowrap;
+  color: var(--text); background: var(--surface); border: 1px solid var(--line);
+}
+.quiet-opts button.on { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); font-weight: 700; }
+.ear-only > :not(.who):not(.ear-note) { display: none; }
+.bubble.clerk:not(.ear-only) .ear-note { display: none; }
+#rpOpts { width: 100%; }
+#rpOpts small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--muted); }
+@media (min-width: 560px) { .quiet-opts { grid-template-columns: repeat(4, 1fr); } }
+@media (min-width: 800px) {
+  #quietBox { grid-column: 1 / -1; grid-row: 2; }
+  #view-test .test-list { grid-row: 3; }
+  #view-test #trainerBox { grid-row: 4; }
+}
+.picking #meArea, .picking .countdown { display: none; }
+.picking .row-btns { display: flex; }
+.picking .row-btns .big-btn { flex: 1; padding-left: 6px; padding-right: 6px; font-size: 14px; white-space: nowrap; }
+@media (max-width: 559px) { .picking .q-opt { padding-top: 8px; padding-bottom: 8px; } .picking .q-opts { gap: 8px; } }

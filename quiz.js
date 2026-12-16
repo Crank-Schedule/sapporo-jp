@@ -138,15 +138,40 @@ function pickOthers(card, key, n) {
   }
   return out;
 }
-const canSpeakQ = () => !!SR && S.speakQ !== false && Date.now() > (S.speakOffUntil || 0);
+/* ───────────── 지금 상황 (말하기·듣기를 못 할 때) ───────────── */
+const QUIET = {
+  '': { name: '다 가능', desc: '말하기·듣기·읽기가 모두 섞여 나와요', mix: '오늘의 믹스' },
+  speak: { name: '🤐 말 못 함', desc: '지하철·사무실에서 이어폰 꽂고. 듣고 고르기·읽기·문장 조립만 나와요', mix: '듣기 반복 연습' },
+  listen: { name: '🔇 못 들음', desc: '이어폰이 없을 때. 소리 없이 읽고 말하기로 나와요', mix: '읽고 말하기 반복 연습' },
+  both: { name: '🤫 둘 다 못 함', desc: '조용한 곳에서. 소리도 마이크도 없이 눈과 손으로만 풀어요', mix: '조용히 반복 연습' },
+};
+const noSpeak = () => S.quiet === 'speak' || S.quiet === 'both' || Date.now() < (S.speakOffUntil || 0);
+const noListen = () => S.quiet === 'listen' || S.quiet === 'both' || Date.now() < (S.listenOffUntil || 0);
+const quietKey = () => (noSpeak() && noListen() ? 'both' : noSpeak() ? 'speak' : noListen() ? 'listen' : '');
+function quietBox(box, onChange) {
+  const cur = quietKey();
+  box.innerHTML = `<div class="sec-title">지금 상황</div>
+    <div class="quiet-opts">${Object.entries(QUIET).map(([k, m]) => `<button class="${k === cur ? 'on' : ''}" aria-pressed="${k === cur}" data-quiet="${k}">${m.name}</button>`).join('')}</div>
+    <p class="tr-desc">${QUIET[cur].desc}</p>`;
+  box.querySelectorAll('[data-quiet]').forEach((b) => (b.onclick = () => {
+    S.quiet = b.dataset.quiet; S.speakOffUntil = 0; S.listenOffUntil = 0; save();
+    onChange();
+  }));
+}
+const canSpeakQ = () => !!SR && S.speakQ !== false && !noSpeak();
 function typesFor(card) {
+  const ts = allTypes(card);
+  return noListen() ? ts.filter((t) => !/listen$/.test(t)) : ts;
+}
+function allTypes(card) {
   if (card.kanaItem) return ['kread', 'kread', 'kpick', 'klisten'];
   if (card.price) return ['price'];
   if (card.menu) return ['meaning', 'pron', 'reverse', 'listen'];
   if (card.clerk) return ['meaning', 'listen', 'listen', 'reverse']; // 점원 말은 알아듣기 위주
   const t = ['meaning', 'reverse', 'listen', 'pron'];
   if (chunks(card.kana).length >= 3) t.push('build', 'build');
-  if (canSpeakQ()) t.push('speak');
+  if (canSpeakQ()) t.push(...(noListen() ? ['speak', 'speak', 'speak'] : ['speak']));
+  else if (noSpeak()) t.push('listen', 'listen'); // 말 못 할 땐 듣기를 더 자주
   return t;
 }
 function makeItem(id, avoid) {
@@ -158,7 +183,7 @@ function makeItem(id, avoid) {
 /* ───────────── 효과음 · 진동 ───────────── */
 let actx = null;
 function feedbackFx(ok) {
-  if (S.sound !== false) {
+  if (S.sound !== false && !noListen()) {
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
       const t = actx.currentTime;
@@ -195,6 +220,7 @@ function startQuiz(args) {
   if (!items.length) return toast('시험 볼 문장이 없어요');
   Q = { args, items, total: items.length, done: 0, i: 0, firstOk: 0, wrongIds: new Set(), seen: new Set(), combo: 0, bestCombo: 0, xp: 0, start: Date.now() };
   $('#quiz').classList.remove('hidden');
+  if (quietKey()) toast(`${QUIET[quietKey()].name} 모드로 나와요`);
   renderQ();
 }
 
@@ -208,12 +234,17 @@ function closeQuiz() {
   if (active) showView(active.dataset.view);
 }
 
-const promptAudio = (c) => `<button class="q-audio" data-say>🔊</button><button class="q-audio slow" data-slow>🐢</button>`;
+const promptAudio = (c) => noListen() ? '' : `<button class="q-audio" data-say>🔊</button><button class="q-audio slow" data-slow>🐢</button>`;
 
 function renderQ() {
   stopListen();
   if (Q.i >= Q.items.length) return finishQuiz();
-  const it = Q.items[Q.i], c = getCard(it.id);
+  let it = Q.items[Q.i];
+  // 시험 도중 말하기·듣기를 끄면 남은 문제도 다른 형식으로 바꾼다
+  if ((noListen() && /listen$/.test(it.type)) || (it.type === 'speak' && !canSpeakQ())) {
+    it = Q.items[Q.i] = Object.assign(makeItem(it.id, it.type), { retry: it.retry });
+  }
+  const c = getCard(it.id);
   Q.answered = false; Q.sel = []; Q.tries = 0;
   $('#qProg').style.width = `${(Q.done / Q.total) * 100}%`;
   $('#qCombo').textContent = Q.combo >= 2 ? `🔥 ${Q.combo}` : '';
@@ -263,8 +294,9 @@ function renderQ() {
     answer = c.jp; opts = shuffle([c.jp, ...kanaOthers(c, 'jp', 3)]); autoSay = true;
   } else if (it.type === 'price') {
     Q.input = '';
-    h += `<div class="q-label">금액을 듣고 숫자로 입력하세요</div>
-      <div class="q-prompt"><div class="q-audios"><button class="q-audio big" data-say>🔊</button></div><button class="q-audio slow" data-slow>🐢 천천히</button></div>
+    h += (noListen() ? `<div class="q-label">금액을 읽고 숫자로 입력하세요</div>
+      <div class="q-prompt"><div class="q-kana jp">${esc(c.kana)}</div></div>` : `<div class="q-label">금액을 듣고 숫자로 입력하세요</div>
+      <div class="q-prompt"><div class="q-audios"><button class="q-audio big" data-say>🔊</button></div><button class="q-audio slow" data-slow>🐢 천천히</button></div>`) + `
       <div class="price-display"><span id="pDisp">0</span><small>円</small></div>
       <div class="keypad" id="keypad">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0', '⌫'].map((k) => `<button class="key" data-k="${k}">${k}</button>`).join('')}</div>`;
     foot.innerHTML = '<button class="big-btn" id="qCheck" disabled>확인</button>';
@@ -277,6 +309,8 @@ function renderQ() {
     foot.innerHTML = '<button class="big-btn ghost" id="qSkipSpeak">지금은 말할 수 없어요 (15분)</button>';
   }
 
+  if (/listen$/.test(it.type)) foot.innerHTML = '<button class="big-btn ghost" id="qSkipListen">지금은 들을 수 없어요 (15분)</button>';
+
   if (opts) h += `<div class="q-opts">${opts.map((o) => `<button class="q-opt ${['reverse', 'kpick', 'klisten'].includes(it.type) ? 'jp' : ''} ${['kpick', 'klisten'].includes(it.type) ? 'kana-opt' : ''}" data-o="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
   const body = $('#qBody');
   body.innerHTML = h;
@@ -284,7 +318,8 @@ function renderQ() {
 
   body.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => speak(ttsText(c))));
   body.querySelectorAll('[data-slow]').forEach((b) => (b.onclick = () => speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3))));
-  if (autoSay) setTimeout(() => { if (Q && Q.items[Q.i] === it) speak(ttsText(c)); }, 250);
+  if ($('#qSkipListen')) $('#qSkipListen').onclick = () => { S.listenOffUntil = Date.now() + 15 * 60 * 1000; save(); hush(); renderQ(); };
+  if (autoSay && !noListen()) setTimeout(() => { if (Q && Q.items[Q.i] === it) speak(ttsText(c)); }, 250);
 
   if (opts) body.querySelectorAll('.q-opt').forEach((b) => (b.onclick = () => {
     if (Q.answered) return;
@@ -323,7 +358,6 @@ function renderQ() {
     $('#qHint').onclick = (e) => { e.target.classList.add('hidden'); $('#qHintText').classList.remove('hidden'); };
     $('#qSkipSpeak').onclick = () => {
       S.speakOffUntil = Date.now() + 15 * 60 * 1000; save();
-      Q.items[Q.i] = Object.assign(makeItem(it.id, 'speak'), { retry: it.retry });
       renderQ();
     };
     const mic = $('#qMic'), res = $('#qSpeakRes');
@@ -375,7 +409,7 @@ function showResult(ok) {
       <div class="fb-sub">${esc(c.kanaItem ? `${c.pron} · ${c.script === 'h' ? '히라가나' : '가타카나'}` : [c.pron, c.price ? '' : c.mean].filter(Boolean).join(' · '))}</div>
     </div>
     <button class="big-btn ${ok ? 'got' : 'again-solid'}" id="qNext">계속</button>`;
-  speak(ttsText(c));
+  if (!noListen()) speak(ttsText(c));
   $('#qNext').onclick = () => { Q.i++; renderQ(); };
   $('#qNext').focus();
 }
@@ -439,9 +473,10 @@ function renderTest() {
       <div class="stat"><b>${learned}<small>/${total}</small></b><span>배운 문장</span></div>
       <div class="stat"><b>${masteredCount()}</b><span>🏅 마스터</span></div>
     </div>
+    <div id="quietBox"></div>
     <div class="test-list">
       <button class="test-big primary" data-t="mix">
-        <span class="tb-ico">▶️</span><span><b>오늘의 믹스 · 15문제</b><small>복습 문장 + 글자 + 메뉴판 + 금액을 알아서 섞어요. 뭘 할지 모르겠으면 이것만</small></span>
+        <span class="tb-ico">▶️</span><span><b>${QUIET[quietKey()].mix} · 15문제</b><small>복습 문장 + 글자 + 메뉴판 + 금액을 알아서 섞어요. 끝나면 '새 문제로 또'로 계속 반복</small></span>
       </button>
       <button class="test-big" data-t="due" ${due ? '' : 'disabled'}>
         <span class="tb-ico">🔁</span><span><b>오늘의 복습 테스트</b><small>${due ? `복습할 때가 된 문장 ${due}개 · 맞히면 다음 복습이 1→2→4→7→15일 뒤로` : '오늘 복습할 문장 끝! 아래 랜덤 테스트로 더 해요'}</small></span>
@@ -477,6 +512,7 @@ function renderTest() {
     const pool = () => Object.values(CARDS).filter((c) => !c.extra && !c.menu && (w === 'all' || c.week === Number(w))).map((c) => c.id);
     go(w === 'all' ? '전체 시험' : `${w}주차 시험`, () => shuffle(pool()).slice(0, w === 'all' ? 15 : 12));
   }));
+  quietBox($('#quietBox'), renderTest);
   renderTrainer($('#trainerBox'));
 }
 
