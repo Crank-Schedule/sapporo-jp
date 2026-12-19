@@ -271,15 +271,44 @@ function startQuiz(args) {
     }
   }
   if (!items.length) return toast('시험 볼 문장이 없어요');
-  Q = { args, items: [...fresh.map((id) => ({ id, type: 'teach' })), ...items], total: items.length, taught: new Set(), done: 0, i: 0, firstOk: 0, wrongIds: new Set(), seen: new Set(), combo: 0, bestCombo: 0, xp: 0, start: Date.now() };
+  Q = { args, items: [...fresh.map((id) => ({ id, type: 'teach' })), ...items], total: items.length, taught: new Set(), done: 0, i: 0, firstOk: 0, wrongIds: new Set(), seen: new Set(), before: new Set(), combo: 0, bestCombo: 0, xp: 0, start: Date.now() };
+  openQuiz();
+}
+function openQuiz() {
   $('#quiz').classList.remove('hidden');
   if (quietKey()) toast(`${QUIET[quietKey()].name} 모드로 나와요`);
   renderQ();
 }
 
+/* 중간에 나간 시험 이어서 풀기 */
+const quizRest = () => Q.items.slice(Q.i + (Q.answered ? 1 : 0));
+const leftOf = (r) => r.items.filter((it) => it.type !== 'teach').length;
+function keepRest() {
+  S.resume = { title: Q.args.title, day: Q.args.day || null, mode: Q.args.mode || null, on: todayStr(), items: quizRest(), total: Q.total, done: Q.done, firstOk: Q.firstOk,
+    best: Q.bestCombo, wrong: [...new Set([...Q.before, ...Q.wrongIds])], sec: Math.round((Date.now() - Q.start) / 1000) };
+}
+// 어제 풀던 것까지만 이어 준다. 더 지나면 새로 푸는 편이 낫다
+function resumable() {
+  const r = S.resume;
+  return r && Array.isArray(r.items) && dayDiff(r.on, todayStr()) <= 1 && r.items.every((it) => getCard(it.id)) ? r : null;
+}
+function resumeQuiz() {
+  const r = resumable();
+  if (!r) return;
+  const args = r.day ? dayQuizArgs(r.day) : { title: r.title, mode: r.mode };
+  Q = { args, items: r.items.map((it) => ({ ...it })), total: r.total, taught: new Set(), done: r.done, i: 0, firstOk: r.firstOk, wrongIds: new Set(), seen: new Set(), before: new Set(r.wrong),
+    combo: 0, bestCombo: r.best, xp: 0, start: Date.now() - r.sec * 1000 };
+  openQuiz();
+}
+
 function closeQuiz() {
   stopListen(); hush();
-  if (Q && !Q.saved && Q.seen.size) { saveQuiz(); toast(`푼 문제까지 저장했어요 · +${Q.xp} XP`); }
+  if (Q && !Q.saved && Q.seen.size) {
+    const left = quizRest().length;
+    saveQuiz();
+    if (!left) { markStudiedToday(); save(); if (Q.args.onFinish) Q.args.onFinish(); } // 마지막 문제까지 풀고 바로 닫은 경우
+    toast(left ? '푼 만큼 저장했어요. 이어서 풀 수 있어요' : `시험 완료! +${Q.xp} XP`);
+  }
   $('#quiz').classList.add('hidden');
   Q = null;
   renderTop();
@@ -396,7 +425,7 @@ function renderQ() {
     const ok = b.dataset.o === answer;
     b.classList.add(ok ? 'right' : 'wrongpick');
     if (!ok) body.querySelectorAll('.q-opt').forEach((x) => { if (x.dataset.o === answer) x.classList.add('right'); });
-    showResult(ok);
+    showResult(ok, b.dataset.o);
   }));
 
   if (it.type === 'build') {
@@ -421,7 +450,7 @@ function renderQ() {
       disp.textContent = Q.input ? Number(Q.input).toLocaleString() : '0';
       check.disabled = !Q.input;
     };
-    check.onclick = () => { if (!Q.answered) showResult(Number(Q.input) === c.price); };
+    check.onclick = () => { if (!Q.answered) showResult(Number(Q.input) === c.price, Q.input); };
   }
 
   if (it.type === 'speak') {
@@ -451,7 +480,22 @@ function renderQ() {
   }
 }
 
-function showResult(ok) {
+// 틀렸을 때 내가 고른 것이 사실은 무엇이었는지
+function pickedNote(it, c, v) {
+  if (v == null) return '';
+  if (c.price) return `${Number(v).toLocaleString()}엔 = ${yenKo(Number(v))}`;
+  if (c.time) { const [, h, m] = v.match(/^(\d+)시(?: (\d+)분)?$/), x = getCard(`t:${h}:${m || 0}`); return `${x.mean} = ${x.pron}`; }
+  if (c.kanaItem) {
+    const x = Object.values(kanaCards()).find((k) => k.script === c.script && (it.type === 'kread' ? k.pron : k.jp) === v);
+    return x ? `${x.jp} = ${x.pron}` : '';
+  }
+  const val = { meaning: qm, listen: qm, reverse: face, pron: (x) => x.pron }[it.type];
+  const same = val ? Object.values(CARDS).filter((x) => !x.extra && !!x.menu === !!c.menu && val(x) === v) : [];
+  const x = same.find((k) => taught(k.id)) || same[0];
+  return x ? `${face(x)} (${x.pron}) = ${qm(x)}` : '';
+}
+
+function showResult(ok, picked) {
   Q.answered = true;
   $('#toast').classList.add('hidden'); // 안내 말풍선이 정답을 가리지 않게
   Q.seen.add(Q.items[Q.i].id);
@@ -471,6 +515,7 @@ function showResult(ok) {
   }
   $('#qProg').style.width = `${(Q.done / Q.total) * 100}%`;
   $('#qCombo').textContent = Q.combo >= 2 ? `🔥 ${Q.combo}` : '';
+  const note = ok ? '' : pickedNote(it, c, picked);
   const foot = $('#qFoot');
   foot.className = `q-foot ${ok ? 'is-ok' : 'is-ng'}`;
   foot.innerHTML = `
@@ -479,6 +524,7 @@ function showResult(ok) {
       <div class="fb-kana jp">${esc(c.menu ? `${c.jp}（${c.kana}）` : c.price ? `${c.mean} · ${c.kana}` : c.kana)}</div>
       <div class="fb-sub">${esc(c.kanaItem ? `${c.pron} · ${c.script === 'h' ? '히라가나' : '가타카나'}` : [c.pron, c.price ? '' : c.mean].filter(Boolean).join(' · '))}</div>
       ${c.reply ? `<div class="fb-sub">💬 대답: <span class="jp">${esc(c.reply[0])}</span> · ${esc(c.reply[1])}</div>` : ''}
+      ${note ? `<div class="fb-pick">👆 내가 고른 것: <span class="jp">${esc(note)}</span></div>` : ''}
     </div>
     <button class="big-btn ${ok ? 'got' : 'again-solid'}" id="qNext">계속</button>`;
   if (!noListen()) speak(ttsText(c), S.ttsRate, Q.who);
@@ -487,16 +533,21 @@ function showResult(ok) {
 }
 
 // 푼 문제의 결과를 기록한다. 중간에 그만둬도 푼 만큼은 남는다
+// 이어서 푸는 시험에서, 앞부분에 틀렸던 문제를 다시 맞힌 것은 새로 맞힌 것으로 치지 않는다
+const quizIds = () => [...Q.seen].filter((id) => Q.wrongIds.has(id) || !Q.before.has(id));
 function saveQuiz() {
-  applyQuiz({ ids: [...Q.seen], wrong: [...Q.wrongIds], xp: Q.xp, mode: Q.args.mode });
+  applyQuiz({ ids: quizIds(), wrong: [...Q.wrongIds], xp: Q.xp, mode: Q.args.mode });
   Q.saved = true;
+  if (quizRest().length) keepRest();
+  else if (S.resume && S.resume.title === Q.args.title) S.resume = null;
   S.draft = null;
   save();
 }
 // 앱이 뒤로 밀려나 꺼져도 푼 문제가 남게, 화면을 떠날 때 임시 저장하고 다음에 열 때 반영한다
 function keepDraft() {
   if (!Q || Q.saved || !Q.seen.size) return;
-  S.draft = { ids: [...Q.seen], wrong: [...Q.wrongIds], xp: Q.xp, mode: Q.args.mode, day: todayStr() };
+  keepRest();
+  S.draft = { ids: quizIds(), wrong: [...Q.wrongIds], xp: Q.xp, mode: Q.args.mode, day: todayStr() };
   save();
 }
 function restoreDraft() {
@@ -519,14 +570,13 @@ function applyQuiz({ ids, wrong, xp, mode }, day) {
 }
 
 function finishQuiz() {
-  const ids = [...Q.seen];
   if (!Q.saved) saveQuiz();
   markStudiedToday();
   save();
   const acc = Math.round((Q.firstOk / Q.total) * 100);
   if (Q.args.onFinish) Q.args.onFinish(acc);
   const sec = Math.round((Date.now() - Q.start) / 1000);
-  const missed = ids.filter((id) => Q.wrongIds.has(id));
+  const missed = [...new Set([...Q.before, ...Q.wrongIds])];
   $('#qProg').style.width = '100%';
   $('#qCombo').textContent = '';
   $('#qBody').innerHTML = `
@@ -544,9 +594,9 @@ function finishQuiz() {
     </div>`;
   const foot = $('#qFoot');
   foot.className = 'q-foot';
-  foot.innerHTML = `<div class="row-btns"><button class="big-btn ghost" id="qAgain">🎲 새 문제로 또</button><button class="big-btn" id="qEnd">완료</button></div>`;
+  foot.innerHTML = `<div class="row-btns">${Q.args.regen ? '<button class="big-btn ghost" id="qAgain">🎲 새 문제로 또</button>' : ''}<button class="big-btn" id="qEnd">완료</button></div>`;
   const args = Q.args;
-  $('#qAgain').onclick = () => startQuiz(Object.assign({}, args, typeof args.regen === 'function' ? args.regen() : {}));
+  if (args.regen) $('#qAgain').onclick = () => startQuiz(Object.assign({}, args, args.regen()));
   $('#qEnd').onclick = closeQuiz;
 }
 
@@ -555,6 +605,7 @@ function renderTest() {
   const view = $('#view-test');
   const learned = learnedIds().filter((id) => CARDS[id].day).length, total = Object.values(CARDS).filter((c) => c.day).length;
   const due = dueIds().length, xp = todayXp(), wrongN = wrongIds().length;
+  const half = resumable();
   const weekPool = (w) => learnedIds().filter((id) => CARDS[id].day && (w === 'all' || CARDS[id].week === Number(w)));
   view.innerHTML = `
     <div class="stat-grid four">
@@ -565,6 +616,9 @@ function renderTest() {
     </div>
     <div id="quietBox"></div>
     <div class="test-list">
+      ${half ? `<button class="test-big resume" data-t="resume">
+        <span class="tb-ico">⏯️</span><span><b>이어서 풀기 · ${esc(half.title)}</b><small>${leftOf(half) ? `${leftOf(half)}문제 남았어요. 새로 시작하지 않아도 돼요` : '다 풀었어요. 눌러서 결과를 확인하세요'}</small></span>
+      </button>` : ''}
       <button class="test-big primary" data-t="mix">
         <span class="tb-ico">▶️</span><span><b>${QUIET[quietKey()].mix} · 15문제</b><small>배운 말을 섞어서 내요. 새 말은 카드로 먼저 보여 주고 물어봐요. 끝나면 '새 문제로 또'</small></span>
       </button>
@@ -590,6 +644,7 @@ function renderTest() {
 
   const go = (title, pick, extra = {}) => startQuiz(Object.assign({ title, regen: () => ({ ids: pick() }), ids: pick() }, extra));
   view.querySelector('[data-t=mix]').onclick = startMix;
+  if (half) view.querySelector('[data-t=resume]').onclick = resumeQuiz;
   view.querySelector('[data-t=due]').onclick = () => go('복습 테스트', () => dueTop(15));
   view.querySelector('[data-t=random]').onclick = () => go('랜덤 테스트', () => shuffle(learnedIds()).slice(0, 10));
   view.querySelector('[data-t=wrong]').onclick = () => go('오답 테스트', () => shuffle(wrongIds()).slice(0, 15), { mode: 'wrong' });
@@ -608,7 +663,7 @@ function renderTest() {
 function initQuiz() {
   srsInit();
   $('#qClose').onclick = () => {
-    if (Q && Q.i < Q.items.length && Q.done > 0 && !confirm('시험을 그만둘까요? 푼 문제까지는 저장돼요.')) return;
+    if (Q && Q.i < Q.items.length && Q.done > 0 && !confirm('시험을 그만둘까요? 푼 만큼 저장되고 나중에 이어서 풀 수 있어요.')) return;
     closeQuiz();
   };
 }

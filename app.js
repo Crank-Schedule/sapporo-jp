@@ -25,6 +25,7 @@ const defaults = () => ({
   xpByDay: {},
   speakQ: true,
   autoPlay: false,
+  recall: true,       // 배운 카드는 답을 가리고 떠올리기
   sound: true,
   speakOffUntil: 0,
 });
@@ -347,18 +348,22 @@ function renderEmpty(title, msg) {
 }
 
 let lastSwipe = null; // 잘못 넘긴 카드 한 장 되돌리기용
+// 한 번 배운 카드는 답을 가린다. 내가 할 말은 뜻만 보고 일본어를, 듣는 말·메뉴는 일본어만 보고 뜻을 떠올린다
+const askOf = (c) => (S.recall === false || !taught(c.id) ? '' : c.clerk || c.menu ? 'ask-mean' : 'ask-jp');
 function cardHTML(c, idx, total) {
-  const pronMasked = S.hidePron;
+  const pronMasked = S.hidePron, ask = askOf(c);
+  const peek = (on, text) => (ask === on ? `<button class="peek" data-act="peek"><b>${text}</b><small>탭해서 확인</small></button>` : '');
   return `
     <div class="card-top">
       <span class="role ${c.clerk ? 'c' : ''}">${c.menu ? '📋 메뉴판·간판' : c.clerk ? '👂 점원이 하는 말' : '🗣️ 내가 하는 말'}</span>
       <span class="card-right">${lastSwipe ? '<button class="undo" data-act="undo">↩ 되돌리기</button>' : ''}<span class="card-num">${idx}/${total}</span></span>
     </div>
-    <div class="card-body"><div class="card-fit">
+    <div class="card-body"><div class="card-fit ${ask}">
+      <div class="c-side jp-side">${peek('ask-jp', '일본어로 뭐였죠?')}
       ${c.jp !== c.kana ? `<div class="c-jp">${esc(c.jp)}</div>` : ''}
       <div class="c-kana ${c.kana.length > 15 ? 'xlong' : c.kana.length > 10 ? 'long' : ''}">${esc(c.kana)}</div>
-      <div class="c-pron ${pronMasked ? 'masked' : ''}">${esc(c.pron)}</div>
-      <div class="c-mean">${esc(c.mean)}</div>
+      <div class="c-pron ${pronMasked ? 'masked' : ''}">${esc(c.pron)}</div></div>
+      <div class="c-side mean-side">${peek('ask-mean', '무슨 뜻이었죠?')}<div class="c-mean">${esc(c.mean)}</div></div>
     </div></div>
     <div class="result"></div>
     <div class="card-tools">
@@ -390,7 +395,7 @@ function renderStack() {
   el.innerHTML = cardHTML(c, done + 1, s.total);
   stack.appendChild(el);
   bindCard(el, c);
-  if (S.autoPlay && !noListen()) setTimeout(() => speak(ttsText(c)), 150);
+  if (S.autoPlay && !noListen() && askOf(c) !== 'ask-jp') setTimeout(() => speak(ttsText(c)), 150); // 떠올리기 전에 소리로 답을 알려 주지 않는다
 }
 
 // 글자가 자리보다 크면(작은 화면·폰 글자 크게·채점 결과 표시) 버튼 위로 겹치지 않게 줄인다
@@ -407,8 +412,19 @@ function bindCard(el, c) {
   fitWatch.disconnect(); fitWatch.observe(cardBody); fitCard(cardBody);
   const res = el.querySelector('.result');
   el.querySelector('.c-pron').addEventListener('click', (e) => e.currentTarget.classList.remove('masked'));
-  el.querySelector('[data-act=play]').onclick = () => speak(ttsText(c));
-  el.querySelector('[data-act=slow]').onclick = () => speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3), lastWho);
+  const fit = el.querySelector('.card-fit');
+  const reveal = (quietly) => {
+    if (!/ask-/.test(fit.className)) return;
+    const jp = fit.classList.contains('ask-jp');
+    fit.classList.remove('ask-jp', 'ask-mean');
+    el.querySelectorAll('.peek').forEach((p) => p.remove());
+    fitCard(cardBody);
+    if (jp && !quietly && S.autoPlay && !noListen()) speak(ttsText(c));
+  };
+  const revealJp = () => { if (fit.classList.contains('ask-jp')) reveal(true); }; // 소리나 채점 결과가 답이 되면 글자도 같이 보여 준다
+  if (el.querySelector('.peek')) el.querySelector('.peek').onclick = () => reveal();
+  el.querySelector('[data-act=play]').onclick = () => { revealJp(); speak(ttsText(c)); };
+  el.querySelector('[data-act=slow]').onclick = () => { revealJp(); speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3), lastWho); };
   const undo = el.querySelector('[data-act=undo]');
   if (undo) undo.onclick = () => {
     const b = lastSwipe; lastSwipe = null;
@@ -427,6 +443,7 @@ function bindCard(el, c) {
       if (!heard.length) { res.innerHTML = '<span class="ng">못 들었어요. 다시 눌러 말해 보세요</span>'; return; }
       const g = grade(heard, [[c.jp, c.kana]]);
       const pct = Math.round(g.score * 100);
+      revealJp();
       res.innerHTML = `인식: <span class="heard">${esc(g.heard)}</span><br>` +
         (g.score >= PASS ? `<span class="ok">✅ ${pct}% 통과!</span>` : `<span class="ng">${pct}% — 80% 넘으면 통과</span>`);
     } catch (e) { res.innerHTML = `<span class="ng">${esc(speechErr(e))}</span>`; }
@@ -437,7 +454,7 @@ function bindCard(el, c) {
   let x0 = null, y0 = 0, dx = 0, dragging = false;
   const stampGot = el.querySelector('.stamp.got'), stampAgain = el.querySelector('.stamp.again');
   el.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button, .c-pron')) return;
+    if (e.target.closest('button:not(.peek), .c-pron')) return; // 가림판 위에서도 밀 수 있게
     x0 = e.clientX; y0 = e.clientY; dx = 0; dragging = false;
     el.setPointerCapture(e.pointerId);
   });
@@ -458,7 +475,7 @@ function bindCard(el, c) {
     el.style.transform = ''; stampGot.style.opacity = 0; stampAgain.style.opacity = 0;
     setTimeout(() => el.classList.remove('fly'), 300);
   };
-  el.addEventListener('pointerup', end);
+  el.addEventListener('pointerup', () => { if (x0 != null && !dragging) reveal(); end(); });
   el.addEventListener('pointercancel', end);
 }
 
@@ -500,17 +517,20 @@ function markStudiedToday() {
 
 function startDayQuiz(day) {
   if (day >= 5 && !S.numSeen) return openNumbers(() => startDayQuiz(day)); // 금액 문제가 섞이기 전에 읽는 법부터
+  startQuiz(dayQuizArgs(day));
+}
+function dayQuizArgs(day) {
   const d = dayById(day);
   const ids = (S.session && S.session.key === sessionKey(day) && S.session.ids) || deckIds(day);
   const pickExtra = () => dueTop(5, (id) => !ids.includes(id));
   // Day 5(가격) 이후로는 매일 금액 듣기 2문제를 섞는다
   const prices = () => (day >= 5 ? priceItems(day >= 12 ? 'mid' : 'easy', 2) : []);
-  startQuiz({
-    title: `Day ${day} 시험`,
+  return {
+    title: `Day ${day} 시험`, day,
     ids, perCard: d.review ? 1 : 2, extra: pickExtra(), extraItems: prices(),
     regen: () => ({ extra: pickExtra(), extraItems: prices() }),
     onFinish: () => { if (!S.completed[day]) S.completed[day] = todayStr(); save(); },
-  });
+  };
 }
 
 function renderDone() {
@@ -537,6 +557,7 @@ function renderDone() {
   const next = currentDay();
   const allDone = CURRICULUM.every((d) => S.completed[d.day]);
   const pc = pace(), due = dueIds().length;
+  const half = resumable(), left = half && half.day === day ? leftOf(half) : -1;
   const plan = !pc ? '' : pc.more ? `<p class="plan">🏃 출국까지 ${pc.days}일 · 남은 과정 ${pc.left}개<br>오늘 ${pc.more}개 더 하면 딱 맞아요</p>`
     : `<p class="plan">✅ 오늘 할 만큼 했어요<br>이 속도면 출국 전에 다 끝나요</p>`;
   $('#stack').innerHTML = passed ? `
@@ -553,11 +574,13 @@ function renderDone() {
       <div class="big">📝</div>
       <h3>카드 끝! 이제 시험</h3>
       <p>뜻 고르기 · 듣기 · 읽기 · 문장 조립 · 말하기가<br>랜덤으로 나와요. 틀린 문제는 끝에 다시 나옵니다.<br>시험을 끝내야 Day ${day} 완료!</p>
-      <button class="big-btn" id="quizBtn">Day ${day} 시험 보기</button>
+      ${left >= 0 ? `<button class="big-btn" id="resumeBtn">⏯️ ${left ? `이어서 풀기 · ${left}문제 남음` : '시험 결과 보기'}</button>` : ''}
+      <button class="big-btn ${left >= 0 ? 'ghost' : ''}" id="quizBtn">${left >= 0 ? '시험 처음부터' : `Day ${day} 시험 보기`}</button>
       <button class="big-btn ghost" id="redoBtn">카드 다시 보기</button>
     </div>`;
   const nb = $('#nextDayBtn');
   if (nb) nb.onclick = () => selectDay(next);
+  if ($('#resumeBtn')) $('#resumeBtn').onclick = resumeQuiz;
   if ($('#doneDueBtn')) $('#doneDueBtn').onclick = $('#dueBtn').onclick;
   const qb = $('#quizBtn') || $('#quizAgainBtn');
   if (qb) qb.onclick = () => startDayQuiz(day);
@@ -903,6 +926,7 @@ function openSettings() {
   $('#voiceMode').value = fixedWho() < 0 ? 'mix' : packs ? String(fixedWho()) : '0';
   $('#speakQ').checked = S.speakQ !== false;
   $('#autoPlay').checked = !!S.autoPlay;
+  $('#recall').checked = S.recall !== false;
   $('#sound').checked = S.sound !== false;
   const notes = [];
   notes.push(SR ? '🎤 음성 인식 사용 가능' : '🎤 이 브라우저는 음성 인식 미지원 (안드로이드 크롬 권장)');
@@ -944,10 +968,10 @@ $('#voiceTest').onclick = async () => {
   }
 };
 $('#theme').onchange = (e) => { S.theme = e.target.value; save(); applyTheme(); };
-['speakQ', 'autoPlay', 'sound'].forEach((k) => { $('#' + k).onchange = (e) => { S[k] = e.target.checked; if (k === 'speakQ') S.speakOffUntil = 0; save(); }; });
+['speakQ', 'autoPlay', 'recall', 'sound'].forEach((k) => { $('#' + k).onchange = (e) => { S[k] = e.target.checked; if (k === 'speakQ') S.speakOffUntil = 0; save(); }; });
 $('#resetBtn').onclick = () => {
   if (!confirm('진도·스트릭·오답 노트를 모두 지울까요? 되돌릴 수 없어요.')) return;
-  const keep = { theme: S.theme, ttsRate: S.ttsRate, voiceMode: S.voiceMode, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, sound: S.sound, quiet: S.quiet, fav: S.fav };
+  const keep = { theme: S.theme, ttsRate: S.ttsRate, voiceMode: S.voiceMode, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, recall: S.recall, sound: S.sound, quiet: S.quiet, fav: S.fav };
   // 여행 준비로 넣어 둔 값은 진도가 아니므로 지우지 않는다
   ['tripSet', 'nameKo', 'nameKana', 'returnDate', 'travelMode', 'hotelName', 'hotelAddr', 'hotelTel', 'allergy', 'rate100'].forEach((k) => { if (S[k] != null) keep[k] = S[k]; });
   S = Object.assign(defaults(), keep); lastSwipe = null; srsInit(); save();
