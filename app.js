@@ -75,7 +75,8 @@ function deckIds(day) {
   const pool = Object.values(CARDS).filter((c) => !c.extra && d.review.includes(c.week)).map((c) => c.id);
   const n = d.review.length > 1 ? 12 : 10;
   const due = dueTop(n, (id) => pool.includes(id)); // 복습할 때가 된 문장부터
-  return shuffle([...due, ...shuffle(pool.filter((id) => !due.includes(id)))].slice(0, n));
+  const rest = shuffle(pool.filter((id) => !due.includes(id)));
+  return shuffle([...due, ...rest.filter(taught), ...rest.filter((id) => !taught(id))].slice(0, n)); // 건너뛴 날의 문장은 모자랄 때만
 }
 const currentDay = () => (CURRICULUM.find((d) => !S.completed[d.day]) || CURRICULUM[CURRICULUM.length - 1]).day;
 
@@ -350,7 +351,7 @@ function cardHTML(c, idx, total) {
   const pronMasked = S.hidePron;
   return `
     <div class="card-top">
-      <span class="role ${c.clerk ? 'c' : ''}">${c.clerk ? '👂 점원이 하는 말' : '🗣️ 내가 하는 말'}</span>
+      <span class="role ${c.clerk ? 'c' : ''}">${c.menu ? '📋 메뉴판·간판' : c.clerk ? '👂 점원이 하는 말' : '🗣️ 내가 하는 말'}</span>
       <span class="card-right">${lastSwipe ? '<button class="undo" data-act="undo">↩ 되돌리기</button>' : ''}<span class="card-num">${idx}/${total}</span></span>
     </div>
     <div class="card-body"><div class="card-fit">
@@ -413,7 +414,7 @@ function bindCard(el, c) {
     const b = lastSwipe; lastSwipe = null;
     if (!b || swiping || !S.session || S.session.key !== b.key) return renderStack();
     S.session.queue = b.queue; S.wrong = b.wrong;
-    if (!b.seen) delete S.srs[b.id];
+    if (b.rec) S.srs[b.id] = b.rec; else delete S.srs[b.id];
     save(); renderTop(); $('#wrongBtn').textContent = `📒 ${S.wrong.length}`; renderStack();
   };
   const mic = el.querySelector('[data-act=mic]');
@@ -476,7 +477,7 @@ function swipe(got) {
     swiping = false;
     if (!S.session || S.session.queue[0] !== id) return; // 넘기는 사이 다른 날로 이동함
     const q = S.session.queue;
-    lastSwipe = { key: S.session.key, id, queue: q.slice(), wrong: S.wrong.slice(), seen: !!S.srs[id] };
+    lastSwipe = { key: S.session.key, id, queue: q.slice(), wrong: S.wrong.slice(), rec: S.srs[id] && { ...S.srs[id] } };
     q.shift();
     srsSeen(id);
     if (got) {
@@ -498,6 +499,7 @@ function markStudiedToday() {
 }
 
 function startDayQuiz(day) {
+  if (day >= 5 && !S.numSeen) return openNumbers(() => startDayQuiz(day)); // 금액 문제가 섞이기 전에 읽는 법부터
   const d = dayById(day);
   const ids = (S.session && S.session.key === sessionKey(day) && S.session.ids) || deckIds(day);
   const pickExtra = () => dueTop(5, (id) => !ids.includes(id));
@@ -522,11 +524,11 @@ function renderDone() {
       <div class="done-box">
         <div class="big">🗒️</div><h3>오답 노트 한 바퀴 끝!</h3>
         <p>카드로 봤으니 이제 시험으로 확인해요.</p>
-        ${S.wrong.length ? '<button class="big-btn" id="wrongQuizBtn">😵 오답 테스트</button>' : ''}
+        ${wrongIds().length ? '<button class="big-btn" id="wrongQuizBtn">😵 오답 테스트</button>' : ''}
         <button class="big-btn ghost" id="redoBtn">🃏 카드 다시 보기</button>
       </div>`;
     const wb = $('#wrongQuizBtn');
-    if (wb) wb.onclick = () => startQuiz({ title: '오답 테스트', mode: 'wrong', ids: shuffle(S.wrong).slice(0, 15), regen: () => ({ ids: shuffle(S.wrong).slice(0, 15) }) });
+    if (wb) wb.onclick = () => startQuiz({ title: '오답 테스트', mode: 'wrong', ids: shuffle(wrongIds()).slice(0, 15), regen: () => ({ ids: shuffle(wrongIds()).slice(0, 15) }) });
     $('#redoBtn').onclick = () => { S.session = null; lastSwipe = null; save(); renderLearn(); };
     return;
   }
@@ -587,8 +589,15 @@ $('#gotBtn').onclick = () => swipe(true);
 const roleView = $('#view-role');
 let RP = null; // { scene, turns, i, exam, score, log }
 
+// 모의고사에는 연습해 본 상황의 질문과 카드로 배운 점원 말만 나온다
+const EXAM_MIN = 5;
+function examTurns() {
+  const heard = new Set(learnedIds().filter((id) => CARDS[id].clerk).map((id) => CARDS[id].kana));
+  return ROLEPLAY.flatMap((s) => s.turns.filter((t) => (S.rpDone || {})[s.id] || heard.has(t.q[1])));
+}
 function renderRoleHome() {
   RP = null;
+  const pool = examTurns().length, ready = pool >= EXAM_MIN, qn = Math.min(10, pool);
   const [exam, examSub] = {
     '': ['🎯 3초 음성 모의고사', '점원 질문 10개 랜덤 · 듣고 3초 안에 말하기 시작'],
     speak: ['🎯 듣고 고르기 모의고사', '점원 질문 10개 랜덤 · 듣고 알맞은 대답 고르기'],
@@ -597,15 +606,15 @@ function renderRoleHome() {
   }[quietKey()];
   roleView.innerHTML = `
     <div id="roleQuiet"></div>
-    <button class="exam-btn" id="examBtn">
+    <button class="exam-btn" id="examBtn" ${ready ? '' : 'disabled'}>
       <b>${exam}</b>
-      <small>${examSub}</small>
+      <small>${ready ? examSub.replace('점원 질문 10개', `연습한 질문 ${qn}개`) : '아래 상황을 두세 개 연습하면 열려요. 연습한 질문만 나와요'}</small>
     </button>
     <div class="sec-title">상황별 연습 ${noSpeak() ? '(뜻 보면서 대답 고르기)' : '(힌트 보면서 천천히)'}</div>
     <div class="scene-grid">
       ${ROLEPLAY.map((s) => `
         <button class="scene" data-scene="${s.id}">
-          <span class="ico">${s.icon}</span><b>${s.name}</b><small>질문 ${s.turns.length}개</small>
+          <span class="ico">${s.icon}</span><b>${s.name}</b><small>${(S.rpDone || {})[s.id] ? '✓ 연습함' : `질문 ${s.turns.length}개`}</small>
         </button>`).join('')}
     </div>`;
   quietBox($('#roleQuiet'), renderRoleHome);
@@ -632,10 +641,9 @@ function startRole(sceneId, again) {
     RP = { title: '🔁 틀린 질문 다시', turns: shuffle(again), i: 0, exam: true, score: 0, log: [] };
   } else if (sceneId) {
     const sc = ROLEPLAY.find((s) => s.id === sceneId);
-    RP = { title: `${sc.icon} ${sc.name}`, turns: sc.turns, i: 0, exam: false, score: 0, log: [] };
+    RP = { id: sc.id, title: `${sc.icon} ${sc.name}`, turns: sc.turns, i: 0, exam: false, score: 0, log: [] };
   } else {
-    const all = ROLEPLAY.flatMap((s) => s.turns);
-    RP = { title: '🎯 모의고사', turns: shuffle(all).slice(0, 10), i: 0, exam: true, score: 0, log: [] };
+    RP = { title: '🎯 모의고사', turns: shuffle(examTurns()).slice(0, 10), i: 0, exam: true, score: 0, log: [] };
   }
   renderTurn();
 }
@@ -780,6 +788,7 @@ async function answer(t, timed) {
 
 function renderRoleResult() {
   if (!RP.exam) {
+    S.rpDone = Object.assign({}, S.rpDone, { [RP.id]: 1 }); save();
     roleView.innerHTML = `<div class="done-box" style="position:relative;flex:1"><div class="big">👏</div><h3>${RP.title} 끝!</h3><p>실전에서도 이대로만 하면 돼요.</p><button class="big-btn" id="rpBack">상황 목록으로</button></div>`;
     $('#rpBack').onclick = renderRoleHome;
     return;

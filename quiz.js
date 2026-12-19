@@ -13,10 +13,21 @@ function srsInit() {
   // 이전 버전에서 끝낸 날의 카드는 '배운 문장'으로 옮긴다
   Object.keys(S.completed).forEach((day) => {
     const d = dayById(Number(day));
-    if (d && !d.review) d.cards.forEach((_, i) => { const id = `${day}-${i}`; if (!S.srs[id]) S.srs[id] = { box: 1, due: todayStr(), ok: 0, ng: 0 }; });
+    if (d && !d.review) d.cards.forEach((_, i) => { const id = `${day}-${i}`; if (!S.srs[id]) S.srs[id] = { box: 1, due: todayStr(), ok: 0, ng: 0 }; S.srs[id].t = 1; });
   });
+  if (!S.teachV) {
+    // 예전에는 시험에 한 번 나오기만 해도 '배운 문장'이 됐다. 카드로 본 것과 날을 두고 두 번 맞힌 것만 남긴다
+    const ses = S.session, swiped = ses && ses.ids ? ses.ids.filter((id) => !ses.queue.includes(id)) : [];
+    Object.entries(S.srs).forEach(([id, r]) => { if (r.box >= 2 || !(r.ok + r.ng) || swiped.includes(id)) r.t = 1; });
+    S.teachV = 1;
+  }
 }
-function srsSeen(id) { if (!S.srs[id]) S.srs[id] = { box: 0, due: todayStr(), ok: 0, ng: 0 }; }
+// t = 카드로 보고 배웠다는 표시. 이게 있어야 시험에 나온다
+function srsSeen(id) { (S.srs[id] = S.srs[id] || { box: 0, due: todayStr(), ok: 0, ng: 0 }).t = 1; }
+const taught = (id) => !!(S.srs[id] && S.srs[id].t);
+const kanaKnown = (id) => !!((S.kana || {})[id] && S.kana[id].ok);
+const isNew = (id) => (CARDS[id] ? !taught(id) : id.startsWith('k:') && !kanaKnown(id));
+const wrongIds = () => S.wrong.filter((id) => CARDS[id] && taught(id));
 function srsMark(id, ok) {
   const r = S.srs[id] || { box: 0, ok: 0, ng: 0 };
   if (ok) {
@@ -30,7 +41,7 @@ function srsMark(id, ok) {
   r.due = addDays(todayStr(), SRS_DAYS[r.box]);
   S.srs[id] = r;
 }
-const learnedIds = () => Object.keys(S.srs).filter((id) => CARDS[id]);
+const learnedIds = () => Object.keys(S.srs).filter((id) => CARDS[id] && taught(id));
 const dueIds = () => learnedIds().filter((id) => S.srs[id].due <= todayStr());
 // 복습할 때가 된 것 중 급한 순서로 n개: 간격에 비해 많이 밀린 것, 메뉴 단어보다 문장을 먼저
 function dueTop(n, test = () => true) {
@@ -121,25 +132,39 @@ function timeOthers(c) {
   const h2 = shuffle(HOUR_NEAR[c.h]), m2 = shuffle(Object.keys(MIN_KANA).map(Number).filter((m) => m !== c.m));
   return [koTime(h2[0], c.m), koTime(c.h, m2[0]), koTime(h2[1], m2[1])];
 }
+// 한국어 발음 (숫자·시간)
+const KO_DIGIT = ['', '이치', '니', '산', '욘', '고', '로쿠', '나나', '하치', '큐-'];
+const KO_HUND = ['', '햐쿠', '니햐쿠', '산뱌쿠', '욘햐쿠', '고햐쿠', '롭퍄쿠', '나나햐쿠', '합퍄쿠', '큐-햐쿠'];
+const KO_THOU = ['', '센', '니센', '산젠', '욘센', '고센', '로쿠센', '나나센', '핫센', '큐-센'];
+const KO_HOUR = ['', '이치지', '니지', '산지', '요지', '고지', '로쿠지', '시치지', '하치지', '쿠지', '쥬-지', '쥬-이치지', '쥬-니지'];
+const KO_MIN = { 0: '', 5: '고훙', 10: '쥽풍', 15: '쥬-고훙', 20: '니쥽풍', 30: '산쥽풍', 40: '욘쥽풍', 45: '욘쥬-고훙', 50: '고쥽풍' };
+function yenKo(n) {
+  const man = Math.floor(n / 10000), te = Math.floor(n / 10) % 10, on = n % 10;
+  return [man ? `${KO_DIGIT[man]}망` : '', KO_THOU[Math.floor(n / 1000) % 10], KO_HUND[Math.floor(n / 100) % 10],
+    te ? `${te === 1 ? '' : KO_DIGIT[te]}쥬-` : '', on ? (on === 4 ? '요' : KO_DIGIT[on]) : '', '엔'].filter(Boolean).join(' ');
+}
 function getCard(id) {
   if (id.startsWith('t:')) {
     const [h, m] = id.split(':').slice(1).map(Number);
-    return { id, jp: `${h}時${m ? `${m}分` : ''}`, kana: HOUR_KANA[h] + MIN_KANA[m], pron: '', mean: koTime(h, m), time: true, h, m };
+    return { id, jp: `${h}時${m ? `${m}分` : ''}`, kana: HOUR_KANA[h] + MIN_KANA[m], pron: `${KO_HOUR[h]} ${KO_MIN[m]}`.trim(), mean: koTime(h, m), time: true, h, m };
   }
   if (id.startsWith('k:')) return kanaCards()[id];
   if (id.startsWith('p:')) {
     const [, level, n] = id.split(':'), v = Number(n);
-    return { id, jp: `${v}円`, kana: yenKana(v), pron: '', mean: `${v.toLocaleString()}엔`, price: v, level };
+    return { id, jp: `${v}円`, kana: yenKana(v), pron: yenKo(v), mean: `${v.toLocaleString()}엔`, price: v, level };
   }
   return CARDS[id];
 }
 function kanaOthers(card, key, n) {
   const all = Object.values(kanaCards()).filter((c) => c.script === card.script && c.id !== card.id && c.pron !== card.pron); // お/を, じ/ぢ처럼 소리가 같은 글자는 보기에서 제외
   const grp = KANA_CONFUSE.filter((g) => g.includes(card.jp)).join('');
-  const conf = all.filter((c) => grp.includes(c.jp));
+  // 배운 글자를 보기로 먼저 쓴다
+  const known = (c) => kanaKnown(c.id) || (Q && Q.taught.has(c.id));
+  const learned = shuffle(all.filter(known));
+  const conf = all.filter((c) => grp.includes(c.jp) && known(c));
   const same = shuffle(all.filter((c) => c.set === card.set));
   const seen = new Set([card[key]]), out = [];
-  for (const c of [...shuffle(conf), ...same, ...shuffle(all)]) {
+  for (const c of [...shuffle(conf), ...learned.filter((c) => c.set === card.set), ...learned, ...same, ...shuffle(all)]) {
     if (!seen.has(c[key])) { seen.add(c[key]); out.push(c[key]); }
     if (out.length >= n) break;
   }
@@ -156,7 +181,8 @@ function pickOthers(card, key, n) {
   const pool = shuffle(Object.values(CARDS).filter((c) => c.id !== card.id && !c.extra && !!c.menu === !!card.menu && val(c) !== val(card)));
   const same = pool.filter((c) => c.cat === card.cat && c.clerk === card.clerk);
   const seen = new Set([val(card)]), out = [];
-  for (const c of [...same, ...pool]) {
+  const old = (c) => taught(c.id); // 오답 보기도 배운 말부터
+  for (const c of [...same.filter(old), ...pool.filter(old), ...same, ...pool]) {
     if (!seen.has(val(c))) { seen.add(val(c)); out.push(val(c)); }
     if (out.length >= n) break;
   }
@@ -236,6 +262,8 @@ function startQuiz(args) {
   extra.forEach((id) => items.push(makeItem(id)));
   (args.extraItems || []).forEach((it) => items.push(it));
   items = shuffle(items);
+  // 처음 보는 말은 문제로 내기 전에 카드로 먼저 보여 준다
+  const fresh = [...new Set([...ids, ...extra, ...items.map((it) => it.id)])].filter(isNew);
   for (let i = 1; i < items.length; i++) {           // 같은 문장 연달아 나오지 않게
     if (items[i].id === items[i - 1].id) {
       const j = items.findIndex((x, k) => k > i && x.id !== items[i].id && (!items[k + 1] || items[k + 1].id !== items[i].id));
@@ -243,7 +271,7 @@ function startQuiz(args) {
     }
   }
   if (!items.length) return toast('시험 볼 문장이 없어요');
-  Q = { args, items, total: items.length, done: 0, i: 0, firstOk: 0, wrongIds: new Set(), seen: new Set(), combo: 0, bestCombo: 0, xp: 0, start: Date.now() };
+  Q = { args, items: [...fresh.map((id) => ({ id, type: 'teach' })), ...items], total: items.length, taught: new Set(), done: 0, i: 0, firstOk: 0, wrongIds: new Set(), seen: new Set(), combo: 0, bestCombo: 0, xp: 0, start: Date.now() };
   $('#quiz').classList.remove('hidden');
   if (quietKey()) toast(`${QUIET[quietKey()].name} 모드로 나와요`);
   renderQ();
@@ -279,7 +307,17 @@ function renderQ() {
   let h = it.retry ? '<div class="q-retry">↻ 아까 틀린 문장</div>' : '';
   let opts = null, answer = null, autoSay = false;
 
-  if (it.type === 'meaning') {
+  if (it.type === 'teach') {
+    const n = Q.items.filter((x) => x.type === 'teach').length;
+    h += `<div class="q-label">🆕 새로 배우기 <small>(${Q.i + 1}/${n} · 다 보면 문제가 나와요)</small></div>
+      <div class="q-prompt q-teach"><div class="teach-kind">${c.kanaItem ? (c.script === 'h' ? '히라가나' : '가타카나') : c.menu ? '📋 메뉴판·간판' : c.clerk ? '👂 점원이 하는 말' : '🗣️ 내가 하는 말'}</div>
+      ${c.kanaItem ? `<div class="q-char jp">${esc(c.jp)}</div>` : `<div class="q-kana jp">${esc(c.jp)}</div>${c.jp !== c.kana ? `<div class="q-jp jp">${esc(c.kana)}</div>` : ''}`}
+      <div class="teach-pron">${esc(c.pron)}</div>${c.kanaItem ? '' : `<div class="q-ko">${esc(c.mean)}</div>`}
+      ${c.reply ? `<div class="teach-reply">💬 대답: <span class="jp">${esc(c.reply[0])}</span><br>${esc(c.reply[1])} · ${esc(c.reply[2])}</div>` : ''}
+      <div class="q-audios">${promptAudio(c)}</div></div>`;
+    foot.innerHTML = `<button class="big-btn" id="qTeach">${Q.i + 1 < n ? '다음' : '문제 풀기'}</button>`;
+    autoSay = true;
+  } else if (it.type === 'meaning') {
     h += `<div class="q-label">이 말의 뜻은?</div>
       <div class="q-prompt"><div class="q-kana jp">${esc(face(c))}</div>${!c.menu && c.jp !== c.kana ? `<div class="q-jp jp">${esc(c.jp)}</div>` : ''}
       <div class="q-audios">${promptAudio(c)}</div></div>`;
@@ -298,7 +336,7 @@ function renderQ() {
     answer = c.pron; opts = shuffle([c.pron, ...pickOthers(c, 'pron', 3)]);
   } else if (it.type === 'build') {
     const ans = chunks(c.kana);
-    const others = shuffle(Object.values(CARDS).filter((x) => x.id !== c.id && !x.extra && !x.menu).flatMap((x) => chunks(x.kana)))
+    const others = shuffle(Object.values(CARDS).filter((x) => x.id !== c.id && !x.extra && !x.menu)).sort((a, b) => taught(b.id) - taught(a.id)).flatMap((x) => chunks(x.kana))
       .filter((t, k, a) => !ans.includes(t) && a.indexOf(t) === k).slice(0, 2);
     Q.bank = shuffle([...ans, ...others]); Q.ans = ans.join('');
     h += `<div class="q-label">문장을 완성하세요</div>
@@ -349,6 +387,7 @@ function renderQ() {
 
   body.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => speak(ttsText(c), rateOf(c), who)));
   body.querySelectorAll('[data-slow]').forEach((b) => (b.onclick = () => speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3), who)));
+  if ($('#qTeach')) $('#qTeach').onclick = () => { Q.taught.add(it.id); if (CARDS[it.id]) { srsSeen(it.id); save(); } Q.i++; renderQ(); };
   if ($('#qSkipListen')) $('#qSkipListen').onclick = () => { S.listenOffUntil = Date.now() + 15 * 60 * 1000; save(); hush(); renderQ(); };
   if (autoSay && !noListen()) setTimeout(() => { if (Q && Q.items[Q.i] === it) speak(ttsText(c), rateOf(c), who); }, 250);
 
@@ -515,7 +554,8 @@ function finishQuiz() {
 function renderTest() {
   const view = $('#view-test');
   const learned = learnedIds().filter((id) => CARDS[id].day).length, total = Object.values(CARDS).filter((c) => c.day).length;
-  const due = dueIds().length, xp = todayXp();
+  const due = dueIds().length, xp = todayXp(), wrongN = wrongIds().length;
+  const weekPool = (w) => learnedIds().filter((id) => CARDS[id].day && (w === 'all' || CARDS[id].week === Number(w)));
   view.innerHTML = `
     <div class="stat-grid four">
       <div class="stat"><b>${xp}<small>/${DAILY_GOAL}</small></b><span>오늘 XP</span><div class="mini-bar"><i style="width:${Math.min(100, (xp / DAILY_GOAL) * 100)}%"></i></div></div>
@@ -526,7 +566,7 @@ function renderTest() {
     <div id="quietBox"></div>
     <div class="test-list">
       <button class="test-big primary" data-t="mix">
-        <span class="tb-ico">▶️</span><span><b>${QUIET[quietKey()].mix} · 15문제</b><small>복습 문장 + 글자 + 메뉴판 + 금액을 알아서 섞어요. 끝나면 '새 문제로 또'로 계속 반복</small></span>
+        <span class="tb-ico">▶️</span><span><b>${QUIET[quietKey()].mix} · 15문제</b><small>배운 말을 섞어서 내요. 새 말은 카드로 먼저 보여 주고 물어봐요. 끝나면 '새 문제로 또'</small></span>
       </button>
       <button class="test-big" data-t="due" ${due ? '' : 'disabled'}>
         <span class="tb-ico">🔁</span><span><b>오늘의 복습 테스트</b><small>${due ? `${due > 15 ? `밀린 ${due}개 중 급한 15개부터` : `복습할 때가 된 문장 ${due}개`} · 맞히면 다음 복습이 1→2→4→7→15일 뒤로` : '오늘 복습할 문장 끝! 아래 랜덤 테스트로 더 해요'}</small></span>
@@ -534,33 +574,32 @@ function renderTest() {
       <button class="test-big" data-t="random" ${learned >= 4 ? '' : 'disabled'}>
         <span class="tb-ico">🎲</span><span><b>랜덤 테스트</b><small>${learned >= 4 ? '배운 문장 중 10문제 · 원할 때마다 계속' : '카드를 4장 이상 넘기면 열려요'}</small></span>
       </button>
-      <button class="test-big" data-t="wrong" ${S.wrong.length ? '' : 'disabled'}>
-        <span class="tb-ico">😵</span><span><b>오답 테스트</b><small>${S.wrong.length ? `틀렸던 문장 ${S.wrong.length}개 · 맞히면 오답 노트에서 빠져요` : '오답 노트가 비어 있어요'}</small></span>
+      <button class="test-big" data-t="wrong" ${wrongN ? '' : 'disabled'}>
+        <span class="tb-ico">😵</span><span><b>오답 테스트</b><small>${wrongN ? `틀렸던 문장 ${wrongN}개 · 맞히면 오답 노트에서 빠져요` : S.wrong.length ? '학습 탭 📒에서 카드로 먼저 보면 열려요' : '오답 노트가 비어 있어요'}</small></span>
       </button>
       <button class="test-big" data-t="weak" ${learned >= 4 ? '' : 'disabled'}>
         <span class="tb-ico">🎯</span><span><b>약점 집중</b><small>자주 틀린 문장·복습 상자 낮은 문장 10개</small></span>
       </button>
     </div>
     <div id="trainerBox"></div>
-    <div class="sec-title">주차별 시험 (아직 안 배운 문장 포함)</div>
+    <div class="sec-title">주차별 시험 (배운 문장에서만 나와요)</div>
     <div class="week-tests">
-      ${[1, 2, 3].map((w) => `<button class="chip" data-week="${w}">${w}주차 · ${WEEK_INFO[w].name}</button>`).join('')}
-      <button class="chip" data-week="all">🔥 전체 15문제</button>
+      ${[1, 2, 3].map((w) => `<button class="chip" data-week="${w}" ${weekPool(w).length >= 4 ? '' : 'disabled'}>${w}주차 · ${WEEK_INFO[w].name}</button>`).join('')}
+      <button class="chip" data-week="all" ${weekPool('all').length >= 4 ? '' : 'disabled'}>🔥 전체 15문제</button>
     </div>`;
 
   const go = (title, pick, extra = {}) => startQuiz(Object.assign({ title, regen: () => ({ ids: pick() }), ids: pick() }, extra));
   view.querySelector('[data-t=mix]').onclick = startMix;
   view.querySelector('[data-t=due]').onclick = () => go('복습 테스트', () => dueTop(15));
   view.querySelector('[data-t=random]').onclick = () => go('랜덤 테스트', () => shuffle(learnedIds()).slice(0, 10));
-  view.querySelector('[data-t=wrong]').onclick = () => go('오답 테스트', () => shuffle(S.wrong.filter((id) => CARDS[id])).slice(0, 15), { mode: 'wrong' });
+  view.querySelector('[data-t=wrong]').onclick = () => go('오답 테스트', () => shuffle(wrongIds()).slice(0, 15), { mode: 'wrong' });
   view.querySelector('[data-t=weak]').onclick = () => go('약점 집중', () => {
     const score = (id) => { const r = S.srs[id]; return r.box * 2 - r.ng + Math.random(); };
     return learnedIds().sort((a, b) => score(a) - score(b)).slice(0, 10);
   });
   view.querySelectorAll('[data-week]').forEach((b) => (b.onclick = () => {
     const w = b.dataset.week;
-    const pool = () => Object.values(CARDS).filter((c) => c.day && (w === 'all' || c.week === Number(w))).map((c) => c.id);
-    go(w === 'all' ? '전체 시험' : `${w}주차 시험`, () => shuffle(pool()).slice(0, w === 'all' ? 15 : 12));
+    go(w === 'all' ? '전체 시험' : `${w}주차 시험`, () => shuffle(weekPool(w)).slice(0, w === 'all' ? 15 : 12));
   }));
   quietBox($('#quietBox'), renderTest);
   renderTrainer($('#trainerBox'));

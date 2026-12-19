@@ -57,7 +57,7 @@ function renderTrainer(box) {
         <div class="row-btns"><button class="big-btn ghost" id="menuListBtn">📋 단어 보기</button><button class="big-btn" id="menuQuizBtn">✏️ 10문제</button></div>
       </div>
       <div class="tr-card">
-        <div class="tr-head"><b>${noListen() ? '금액 · 시간 읽기' : '금액 · 시간 듣기'}</b></div>
+        <div class="tr-head"><b>${noListen() ? '금액 · 시간 읽기' : '금액 · 시간 듣기'}</b><button class="chip" id="numGuideBtn">📋 읽는 법</button></div>
         <p class="tr-desc">${noListen() ? '히라가나로 적힌 금액과 시간을 읽고 맞히기' : '계산대에서 듣는 금액, 열차·조식·체크아웃 시간 알아듣기'}</p>
         <div class="tr-chips">${Object.entries(PRICE_LEVELS).map(([k, d]) => `<button class="chip ${lv === k ? 'on' : ''}" data-lv="${k}">${d.name}</button>`).join('')}</div>
         <div class="row-btns"><button class="big-btn" id="timeQuizBtn">🕐 시간 10문제</button><button class="big-btn" id="priceQuizBtn">💴 금액 10문제</button></div>
@@ -72,27 +72,40 @@ function renderTrainer(box) {
   $('#kanaQuizBtn').onclick = startKanaQuiz;
   $('#menuQuizBtn').onclick = startMenuQuiz;
   $('#menuListBtn').onclick = () => { cheatCat = '메뉴판'; $('#cheatSearch').value = ''; showView('cheat'); };
-  $('#timeQuizBtn').onclick = () => startQuiz({ title: '시간 듣기', items: timeItems(10), regen: () => ({ items: timeItems(10) }) });
-  $('#priceQuizBtn').onclick = () => startPriceQuiz(S.priceLevel || 'easy');
+  $('#numGuideBtn').onclick = () => openNumbers();
+  $('#timeQuizBtn').onclick = () => withNumbers(() => startQuiz({ title: '시간 듣기', items: timeItems(10), regen: () => ({ items: timeItems(10) }) }));
+  $('#priceQuizBtn').onclick = () => withNumbers(() => startPriceQuiz(S.priceLevel || 'easy'));
 }
 
 // 점수가 낮은(약한) 순서로 n개. 점수는 한 번만 매겨야 정렬이 흔들리지 않는다
 function weakest(list, score, n) {
   return list.map((x) => [score(x), x]).sort((a, b) => a[0] - b[0]).slice(0, n).map((p) => p[1]);
 }
-function pickKana(pool, n) {
+// 아는 것에서 먼저 고르고 새것은 newMax개까지만, 목록 순서대로 넣는다
+function blend(known, fresh, n, newMax) {
+  const add = fresh.slice(0, Math.min(newMax, n));
+  return [...add, ...known(n - add.length)];
+}
+// 고른 것이 문제 수보다 적으면 형식을 바꿔 가며 되풀이해 n문제를 채운다
+function fillItems(ids, n) {
+  const out = [];
+  for (let r = 0; r < 4 && out.length < n; r++) shuffle(ids).forEach((id) => { if (out.length < n) { const last = out.filter((x) => x.id === id).pop(); out.push(makeItem(id, last && last.type)); } });
+  return out;
+}
+function pickKana(pool, n, newMax = 5) {
   const score = (c) => { const r = (S.kana || {})[c.id] || { ok: 0, ng: 0 }; return Math.min(r.ok, 6) - Math.min(r.ng, 4) * 1.5 + Math.random() * 3; };
-  return weakest(pool, score, n).map((c) => c.id);
+  return blend((k) => weakest(pool.filter((c) => !isNew(c.id)), score, k).map((c) => c.id), pool.map((c) => c.id).filter(isNew), n, newMax);
 }
-function pickBy(test, n) {
+function pickBy(test, n, newMax = 4) {
   const score = (id) => (S.srs[id] ? S.srs[id].box * 2 - Math.min(S.srs[id].ng, 4) : -1) + Math.random() * 3;
-  return weakest(Object.keys(CARDS).filter((id) => test(CARDS[id])), score, n);
+  const all = Object.keys(CARDS).filter((id) => test(CARDS[id]));
+  return blend((k) => weakest(all.filter(taught), score, k), all.filter((id) => !taught(id) && !CARDS[id].day), n, newMax); // Day 문장은 그날 카드로 배운다
 }
-const pickMenu = (n) => pickBy((c) => c.menu, n);
-const pickClerk = (n) => pickBy((c) => c.clerk, n);
+const pickMenu = (n, newMax) => pickBy((c) => c.menu, n, newMax);
+const pickClerk = (n, newMax) => pickBy((c) => c.clerk, n, newMax);
 function startClerkQuiz() {
-  const pick = () => pickClerk(10);
-  startQuiz({ title: '점원 말 알아듣기', ids: pick(), regen: () => ({ ids: pick() }) });
+  const pick = () => fillItems(pickClerk(10), 10);
+  startQuiz({ title: '점원 말 알아듣기', items: pick(), regen: () => ({ items: pick() }) });
 }
 function startMix() {
   const build = () => {
@@ -101,23 +114,24 @@ function startMix() {
     const fresh = (list, n) => list.filter((id) => !ids.includes(id)).slice(0, Math.max(0, n));
     const ids = [...due];
     ids.push(...fresh(shuffle(learnedIds()), 7 - ids.length));
-    ids.push(...fresh(pickClerk(34), Math.min(2, 10 - ids.length)));
-    ids.push(...fresh(pickMenu(48), 10 - ids.length));
+    ids.push(...fresh(pickClerk(34, 1), Math.min(2, 10 - ids.length)));
+    ids.push(...fresh(pickMenu(48, 1), 10 - ids.length));
     const script = S.kanaScript || 'h';
-    ids.push(...pickKana(Object.values(kanaCards()).filter((c) => c.script === script && c.set === 'basic'), 13 - ids.length));
-    return { ids, extraItems: [...priceItems(S.priceLevel || 'easy', 1), ...timeItems(1)] };
+    ids.push(...pickKana(Object.values(kanaCards()).filter((c) => c.script === script && c.set === 'basic'), 13 - ids.length, 3));
+    const nums = S.numSeen ? [...priceItems(S.priceLevel || 'easy', 1), ...timeItems(1)] : []; // 숫자 읽는 법을 본 뒤부터
+    return { items: [...fillItems(ids, 15 - nums.length), ...nums] };
   };
   startQuiz(Object.assign({ title: QUIET[quietKey()].mix, regen: build }, build()));
 }
 
 function startKanaQuiz() {
-  const pick = () => pickKana(kanaPool(), 15);
+  const pick = () => fillItems(pickKana(kanaPool(), 15), 15);
   const name = (S.kanaScript || 'h') === 'h' ? '히라가나' : '가타카나';
-  startQuiz({ title: `${name} 퀴즈`, ids: pick(), regen: () => ({ ids: pick() }) });
+  startQuiz({ title: `${name} 퀴즈`, items: pick(), regen: () => ({ items: pick() }) });
 }
 function startMenuQuiz() {
-  const pick = () => pickMenu(10);
-  startQuiz({ title: '메뉴판 읽기', ids: pick(), regen: () => ({ ids: pick() }) });
+  const pick = () => fillItems(pickMenu(10), 10);
+  startQuiz({ title: '메뉴판 읽기', items: pick(), regen: () => ({ items: pick() }) });
 }
 function priceItems(level, n) { return Array.from({ length: n }, () => ({ id: newPriceId(level), type: 'price' })); }
 function startPriceQuiz(level) {
@@ -144,6 +158,27 @@ function openKanaChart() {
     body.querySelectorAll('[data-ch]').forEach((b) => (b.onclick = () => speak(toKata(b.dataset.ch), Math.max(0.6, S.ttsRate - 0.1))));
   };
   openTool('글자표', '', draw);
+}
+
+// 숫자 문제는 읽는 법을 한 번 본 뒤에 낸다
+function withNumbers(go) { if (S.numSeen) go(); else openNumbers(go); }
+function openNumbers(go) {
+  S.numSeen = true; save();
+  const odd = { hu: [3, 6, 8], th: [3, 8], h: [4, 7, 9] }; // 소리가 바뀌는 것
+  const cell = (say, top, kana, ko, hot) => `<button class="kana-cell num-cell ${hot ? 'hot' : ''}" data-say="${say}"><b>${top}</b><span class="jp">${kana}</span><small>${ko}</small></button>`;
+  const nine = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const sec = (title, cells) => `<div class="sec-title">${title}</div><div class="kana-grid num-grid">${cells.join('')}</div>`;
+  openTool('숫자 · 금액 · 시간 읽는 법', `
+    <p class="tr-desc">누르면 소리가 나요. <span class="lg hot">주황</span>은 소리가 바뀌니 따로 외우세요. 큰 자리부터 이어 읽으면 돼요:<br><b>1,280엔 = ${yenKo(1280)}</b></p>
+    ${go ? '<button class="big-btn" id="numGo">다 봤어요, 문제 풀기</button>' : ''}
+    ${sec('1 ~ 10', [...nine.map((n) => cell(KANA_DIGIT[n], n, KANA_DIGIT[n], KO_DIGIT[n])), cell('じゅう', 10, 'じゅう', '쥬-')])}
+    ${sec('백 단위', nine.map((n) => cell(`${n * 100}円`, n * 100, KANA_HUND[n], KO_HUND[n], odd.hu.includes(n))))}
+    ${sec('천 · 만 단위', [...nine.map((n) => cell(`${n * 1000}円`, (n * 1000).toLocaleString(), KANA_THOU[n], KO_THOU[n], odd.th.includes(n))), cell('10000円', '10,000', 'いちまん', '이치망')])}
+    ${sec('몇 시', KO_HOUR.slice(1).map((ko, i) => cell(`${i + 1}時`, `${i + 1}시`, HOUR_KANA[i + 1], ko, odd.h.includes(i + 1))))}
+    ${sec('몇 분', Object.keys(MIN_KANA).filter(Number).map((m) => cell(`${m}分`, `${m}분`, MIN_KANA[m], KO_MIN[m])))}`, (body) => {
+    body.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => speak(b.dataset.say)));
+    if (go) $('#numGo').onclick = () => { closeTool(); go(); };
+  });
 }
 
 /* ───────────── 여행 모드 ───────────── */

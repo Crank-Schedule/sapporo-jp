@@ -808,3 +808,15 @@ main { flex: 1; overflow: hidden; position: relative; }
 .dday-num, .top-right { flex: none; }
 .day-chip.today { outline-offset: -3px; }
 .voice-row select, .voice-row .big-btn { height: 46px; padding-top: 0; padding-bottom: 0; }
+
+/* 새로 배우기 카드 · 숫자 읽는 법 */
+.teach-kind { font-size: 13px; color: var(--muted); }
+.teach-pron { font-size: 20px; font-weight: 700; color: var(--accent); text-align: center; }
+.teach-reply { font-size: 14px; color: var(--muted); text-align: center; line-height: 1.5; }
+.exam-btn:disabled, .chip:disabled { opacity: .5; cursor: default; }
+.num-grid { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.num-cell { min-width: 0; padding: 8px 4px; }
+.num-cell b { font-size: 17px; }
+.num-cell span { font-size: 14px; font-weight: 400; overflow-wrap: anywhere; }
+.num-cell.hot { border-color: #f59e0b; background: color-mix(in srgb, #f59e0b 12%, var(--surface)); }
+.lg.hot { color: #d97706; }
