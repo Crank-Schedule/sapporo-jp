@@ -2,7 +2,7 @@
 // 파일을 전부 받은 뒤에만 교체하므로 옛 파일과 새 파일이 섞이지 않는다. 배포할 때 버전을 올릴 필요도 없다.
 const PREFIX = 'sapporo-jp-';
 const CACHE = PREFIX + 'v6'; // tools.js의 APP_CACHE와 같게 유지
-const FILES = ['./', 'index.html', 'styles.css', 'data.js', 'quiz.js', 'tools.js', 'app.js', 'manifest.webmanifest',
+const FILES = ['./', 'index.html', 'styles.css', 'data.js', 'voices.js', 'quiz.js', 'tools.js', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png'];
 
 // 서버의 캐시 지시(10분)를 그대로 저장하면 새로고침해도 브라우저가 메모리의 옛 스크립트를 다시 쓴다

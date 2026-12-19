@@ -99,11 +99,46 @@ function pickVoice() {
   const all = [jaVoice, ...vs.filter((v) => v !== jaVoice)].slice(0, 6);
   people = Array.from({ length: Math.max(4, all.length) }, (_, i) => ({ ...(i < all.length ? TONES[0] : TONES[i % 4]), voice: all[i % all.length] }));
 }
+// 미리 만들어 둔 사람 목소리(voices.js + voice/*.bin). 한 사람이 파일 하나이고, 문장마다 잘라서 튼다
+const VOICE_CACHE = 'sapporo-voice'; // 앱 파일 캐시(sapporo-jp-*)와 따로 둬서 앱을 고쳐도 다시 받지 않는다
+const CLIP = new Map(VOICES.texts.map((t, i) => [t, i]));
+let packs = null; // 모두 받은 뒤에만 쓴다: [Blob]
+let packsBusy = false;
+// 모바일 데이터에서는 저절로 받지 않는다. 와이파이에서 열거나 오프라인 점검 버튼을 누르면 받는다
+const onCell = () => !!(navigator.connection && (navigator.connection.type === 'cellular' || navigator.connection.saveData));
+async function loadPacks(force) {
+  if (packs || packsBusy || !VOICES.packs.length) return;
+  packsBusy = true;
+  try {
+    const cache = window.caches ? await caches.open(VOICE_CACHE) : null;
+    const got = [];
+    for (const p of VOICES.packs) {
+      let r = cache && await cache.match(p.file);
+      if (!r) {
+        if (force !== true && onCell()) return;
+        r = await fetch(p.file);
+        if (!r.ok) throw new Error(p.file);
+        if (cache) { await cache.put(p.file, r); r = await cache.match(p.file); }
+      }
+      const b = await r.blob();
+      if (b.size !== p.off[p.off.length - 1]) { if (cache) await cache.delete(p.file); throw new Error('size'); }
+      got.push(b);
+    }
+    packs = got;
+    if (cache) for (const k of await cache.keys()) if (!VOICES.packs.some((p) => k.url.endsWith('/' + p.file))) await cache.delete(k);
+  } catch {} finally { packsBusy = false; } // 못 받으면 폰 음성으로 들려주고 다음에 다시 시도
+}
+const crowd = () => (packs ? packs.length : people.length);
 let lastWho = 0;
-// 바로 앞과 다른 사람을 고른다. 설정에서 한 목소리를 고르면 항상 기본 목소리
+// 설정에서 한 사람을 골랐으면 그 번호, 번갈아 듣기면 -1
+function fixedWho() {
+  const m = S.voiceMode;
+  return !m || m === 'mix' ? -1 : (Number(m) || 0) % crowd();
+}
+// 바로 앞과 다른 사람을 고른다
 function someone() {
-  if (S.voiceMode === 'one') return 0;
-  return (lastWho + 1 + Math.floor(Math.random() * (people.length - 1))) % people.length;
+  if (fixedWho() >= 0) return fixedWho();
+  return (lastWho + 1 + Math.floor(Math.random() * (crowd() - 1))) % crowd();
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 
@@ -113,11 +148,28 @@ function ttsText(c) {
   if (c.kanaItem) return toKata(c.jp); // は·へ 한 글자가 조사(와·에)로 읽히지 않게 가타카나로 읽힌다
   return /[A-Za-z/]/.test(c.jp) ? c.kana.replace(/\s+/g, '、') : c.jp;
 }
-function hush() { if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+const player = new Audio();
+let playerDone = null;
+function stopClip() { player.pause(); if (playerDone) playerDone(); }
+function hush() { stopClip(); if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+function playClip(who, k, rate) {
+  return new Promise((res) => {
+    const off = VOICES.packs[who].off, url = URL.createObjectURL(packs[who].slice(off[k], off[k + 1], 'audio/mpeg'));
+    let t;
+    const done = playerDone = () => { if (playerDone === done) playerDone = null; clearTimeout(t); URL.revokeObjectURL(url); res(); };
+    t = setTimeout(done, 15000);
+    player.onended = player.onerror = done;
+    player.src = url;
+    player.defaultPlaybackRate = player.playbackRate = rate;
+    player.play().catch(done);
+  });
+}
 let lastUtter = null; // 재생 중 가비지 컬렉션으로 onend가 사라지는 것 방지
 function speak(text, rate = S.ttsRate, who = someone()) {
-  if (S.voiceMode === 'one') who = 0;
+  if (fixedWho() >= 0) who = fixedWho();
   lastWho = who;
+  hush();
+  if (packs && CLIP.has(text)) return playClip(who % packs.length, CLIP.get(text), rate);
   const p = people[who % people.length];
   return new Promise((res) => {
     if (!('speechSynthesis' in window)) { toast('이 브라우저는 음성 듣기를 지원하지 않아요'); return res(); }
@@ -838,13 +890,16 @@ function openSettings() {
   $('#travelMode').value = S.travelMode || 'auto';
   $('#ttsRate').value = S.ttsRate; $('#rateVal').textContent = `×${S.ttsRate}`;
   $('#theme').value = S.theme;
-  $('#voiceMode').value = S.voiceMode || 'mix';
+  $('#voiceMode').innerHTML = '<option value="mix">여러 사람 번갈아</option>' + (packs ? VOICES.packs.map((p, i) => `<option value="${i}">${p.ko}</option>`).join('') : '<option value="0">한 사람만</option>');
+  $('#voiceMode').value = fixedWho() < 0 ? 'mix' : packs ? String(fixedWho()) : '0';
   $('#speakQ').checked = S.speakQ !== false;
   $('#autoPlay').checked = !!S.autoPlay;
   $('#sound').checked = S.sound !== false;
   const notes = [];
   notes.push(SR ? '🎤 음성 인식 사용 가능' : '🎤 이 브라우저는 음성 인식 미지원 (안드로이드 크롬 권장)');
-  notes.push('speechSynthesis' in window ? `🔊 일본어 음성: ${jaVoice ? jaVoice.name : '기본 음성'} · 목소리 ${people.length}명` : '🔊 음성 듣기 미지원');
+  notes.push('speechSynthesis' in window ? `🔊 일본어 음성: ${jaVoice ? jaVoice.name : '기본 음성'}${packs ? '' : ` · 목소리 ${people.length}명`}` : '🔊 음성 듣기 미지원');
+  if (VOICES.packs.length) notes.push(packs ? `👥 사람 목소리 ${packs.length}명 (인터넷 없이도 나와요)` : `👥 사람 목소리는 ${onCell() ? '와이파이에 연결하면 받아요' : '받는 중이에요'}. 그동안은 폰 음성으로 나와요`);
+  if (VOICES.packs.length) notes.push(`음성 제작: ${VOICES.packs.map((p) => `<span class="jp">VOICEVOX:${p.name}</span>`).join(', ')}`);
   if (!window.isSecureContext) notes.push('⚠️ HTTPS가 아니라 마이크가 막힐 수 있어요');
   $('#speechNote').innerHTML = notes.join('<br>');
   $('#settingsOverlay').classList.remove('hidden');
@@ -874,7 +929,7 @@ $('#voiceMode').onchange = (e) => { S.voiceMode = e.target.value; save(); };
 let voiceDemo = 0;
 $('#voiceTest').onclick = async () => {
   const id = ++voiceDemo;
-  for (let i = 0; i < (S.voiceMode === 'one' ? 1 : people.length); i++) {
+  for (let i = 0; i < (fixedWho() >= 0 ? 1 : crowd()); i++) {
     if (id !== voiceDemo || $('#settingsOverlay').classList.contains('hidden')) return;
     await speak('いらっしゃいませ。何名様ですか', S.ttsRate, i);
   }
@@ -944,6 +999,9 @@ save();
 $('#toolClose').onclick = closeTool;
 $('#toolOverlay').onclick = (e) => { if (e.target.id === 'toolOverlay') closeTool(); };
 showView(travelActive() ? 'cheat' : 'learn');
+setTimeout(loadPacks, 1500); // 첫 화면을 먼저 띄우고 받는다
+window.addEventListener('online', loadPacks);
+if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', loadPacks);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // 저장 공간 부족 때 진도가 지워지지 않게 요청
 
 let openedOn = todayStr();

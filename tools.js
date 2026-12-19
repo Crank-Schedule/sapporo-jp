@@ -3,7 +3,7 @@
 // quiz.js 다음, app.js 앞에 로드된다. 함수만 정의하고 실행은 app.js에서.
 
 const APP_CACHE = 'sapporo-jp-v6'; // sw.js의 CACHE와 같게 유지
-const APP_FILES = ['./', 'index.html', 'styles.css', 'data.js', 'quiz.js', 'tools.js', 'app.js', 'manifest.webmanifest'];
+const APP_FILES = ['./', 'index.html', 'styles.css', 'data.js', 'voices.js', 'quiz.js', 'tools.js', 'app.js', 'manifest.webmanifest'];
 
 /* ───────────── 공용 도구 화면 ───────────── */
 function openTool(title, html, bind) {
@@ -141,7 +141,7 @@ function openKanaChart() {
           }).join('')}
         </div>`).join('')}`;
     body.querySelectorAll('[data-script]').forEach((b) => (b.onclick = () => { S.kanaScript = b.dataset.script; save(); draw(body); }));
-    body.querySelectorAll('[data-ch]').forEach((b) => (b.onclick = () => speak(b.dataset.ch, Math.max(0.6, S.ttsRate - 0.1))));
+    body.querySelectorAll('[data-ch]').forEach((b) => (b.onclick = () => speak(toKata(b.dataset.ch), Math.max(0.6, S.ttsRate - 0.1))));
   };
   openTool('글자표', '', draw);
 }
@@ -284,6 +284,7 @@ async function openCheck() {
     !v ? '일본어 음성이 없어요. 휴대폰 설정 → 일반 → 텍스트 음성 변환(TTS) → 엔진 설정에서 일본어 음성 데이터를 내려받으세요'
       : v.localService === false ? `${v.name} — 인터넷이 필요한 음성일 수 있어요. 휴대폰 TTS 설정에서 일본어 음성 데이터를 내려받으면 오프라인도 돼요`
       : `${v.name} — 오프라인 사용 가능`]);
+  if (VOICES.packs.length) rows.push([!!packs, '사람 목소리', packs ? `${packs.length}명 저장됨 — 인터넷 없이도 나와요` : '아직 다 못 받았어요. 와이파이에서 앱을 잠시 켜 두세요']);
   rows.push([null, '말하기(음성 인식)', SR ? `인터넷이 필요해요 (지금 ${navigator.onLine ? '온라인' : '오프라인'}). 로밍·와이파이 없으면 말하기만 안 되고 나머지는 다 돼요` : '이 브라우저는 음성 인식을 지원하지 않아요']);
   rows.push([!!S.hotelAddr, '호텔 주소 카드', S.hotelAddr ? '입력됨' : '아직 입력 안 함 — 출국 전에 넣어 두세요']);
   rows.push([!!S.rate100, '환율', S.rate100 ? `100엔 = ${S.rate100}원` : '아직 입력 안 함']);
@@ -297,6 +298,7 @@ async function openCheck() {
     try {
       const c = await caches.open(APP_CACHE);
       await c.addAll(APP_FILES.map((f) => new Request(f, { cache: 'reload' })));
+      await loadPacks(true);
       const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
       if (reg) reg.update();
       toast('저장 완료! 앱을 한 번 닫았다 열면 확실해요');
