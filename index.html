@@ -144,6 +144,15 @@
       <label class="field">듣기 속도 <span id="rateVal"></span>
         <input type="range" id="ttsRate" min="0.5" max="1.2" step="0.05">
       </label>
+      <div class="voice-row">
+        <label class="field">목소리
+          <select id="voiceMode">
+            <option value="mix">여러 사람 번갈아</option>
+            <option value="one">한 사람만</option>
+          </select>
+        </label>
+        <button class="big-btn ghost" id="voiceTest">🔊 들어 보기</button>
+      </div>
       <label class="field">화면 테마
         <select id="theme">
           <option value="auto">시스템 따라가기</option>

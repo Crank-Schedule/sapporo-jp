@@ -90,9 +90,20 @@ function toast(msg) {
 
 /* ───────────── 음성 (TTS / STT) ───────────── */
 let jaVoice = null;
+// 여러 사람 목소리: 폰에 일본어 음성이 여러 개면 모두 쓰고, 모자라면 높낮이와 빠르기를 바꿔 채운다
+const TONES = [{ pitch: 1, pace: 1 }, { pitch: 0.7, pace: 0.96 }, { pitch: 1.3, pace: 1.06 }, { pitch: 0.85, pace: 1.1 }];
+let people = TONES.map((t) => ({ ...t, voice: null }));
 function pickVoice() {
   const vs = speechSynthesis.getVoices().filter((v) => /^ja/i.test(v.lang));
   jaVoice = vs.find((v) => /google/i.test(v.name)) || vs[0] || null;
+  const all = [jaVoice, ...vs.filter((v) => v !== jaVoice)].slice(0, 6);
+  people = Array.from({ length: Math.max(4, all.length) }, (_, i) => ({ ...(i < all.length ? TONES[0] : TONES[i % 4]), voice: all[i % all.length] }));
+}
+let lastWho = 0;
+// 바로 앞과 다른 사람을 고른다. 설정에서 한 목소리를 고르면 항상 기본 목소리
+function someone() {
+  if (S.voiceMode === 'one') return 0;
+  return (lastWho + 1 + Math.floor(Math.random() * (people.length - 1))) % people.length;
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 
@@ -104,12 +115,15 @@ function ttsText(c) {
 }
 function hush() { if ('speechSynthesis' in window) speechSynthesis.cancel(); }
 let lastUtter = null; // 재생 중 가비지 컬렉션으로 onend가 사라지는 것 방지
-function speak(text, rate = S.ttsRate) {
+function speak(text, rate = S.ttsRate, who = someone()) {
+  if (S.voiceMode === 'one') who = 0;
+  lastWho = who;
+  const p = people[who % people.length];
   return new Promise((res) => {
     if (!('speechSynthesis' in window)) { toast('이 브라우저는 음성 듣기를 지원하지 않아요'); return res(); }
     speechSynthesis.cancel();
     const u = lastUtter = new SpeechSynthesisUtterance(text);
-    u.lang = 'ja-JP'; u.rate = rate; if (jaVoice) u.voice = jaVoice;
+    u.lang = 'ja-JP'; u.rate = Math.max(0.5, rate * p.pace); u.pitch = p.pitch; if (p.voice) u.voice = p.voice;
     // 음성 엔진이 끝났다는 신호를 안 주는 폰에서도 멈추지 않게 제한 시간을 둔다
     const t = setTimeout(res, Math.min(15000, 2500 + (text.length * 350) / rate));
     u.onend = u.onerror = () => { clearTimeout(t); res(); };
@@ -287,12 +301,12 @@ function cardHTML(c, idx, total) {
       <span class="role ${c.clerk ? 'c' : ''}">${c.clerk ? '👂 점원이 하는 말' : '🗣️ 내가 하는 말'}</span>
       <span class="card-right">${lastSwipe ? '<button class="undo" data-act="undo">↩ 되돌리기</button>' : ''}<span class="card-num">${idx}/${total}</span></span>
     </div>
-    <div class="card-body">
+    <div class="card-body"><div class="card-fit">
       ${c.jp !== c.kana ? `<div class="c-jp">${esc(c.jp)}</div>` : ''}
       <div class="c-kana ${c.kana.length > 15 ? 'xlong' : c.kana.length > 10 ? 'long' : ''}">${esc(c.kana)}</div>
       <div class="c-pron ${pronMasked ? 'masked' : ''}">${esc(c.pron)}</div>
       <div class="c-mean">${esc(c.mean)}</div>
-    </div>
+    </div></div>
     <div class="result"></div>
     <div class="card-tools">
       <button class="tool" data-act="play"><span class="ico">🔊</span>듣기</button>
@@ -326,11 +340,22 @@ function renderStack() {
   if (S.autoPlay && !noListen()) setTimeout(() => speak(ttsText(c)), 150);
 }
 
+// 글자가 자리보다 크면(작은 화면·폰 글자 크게·채점 결과 표시) 버튼 위로 겹치지 않게 줄인다
+function fitCard(body) {
+  const fit = body.firstElementChild;
+  let z = 1;
+  fit.style.zoom = 1;
+  while (z > 0.55 && fit.getBoundingClientRect().height > body.clientHeight) fit.style.zoom = z = Math.round((z - 0.05) * 100) / 100;
+}
+const fitWatch = new ResizeObserver((es) => es.forEach((e) => fitCard(e.target)));
+
 function bindCard(el, c) {
+  const cardBody = el.querySelector('.card-body');
+  fitWatch.disconnect(); fitWatch.observe(cardBody); fitCard(cardBody);
   const res = el.querySelector('.result');
   el.querySelector('.c-pron').addEventListener('click', (e) => e.currentTarget.classList.remove('masked'));
   el.querySelector('[data-act=play]').onclick = () => speak(ttsText(c));
-  el.querySelector('[data-act=slow]').onclick = () => speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3));
+  el.querySelector('[data-act=slow]').onclick = () => speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3), lastWho);
   const undo = el.querySelector('[data-act=undo]');
   if (undo) undo.onclick = () => {
     const b = lastSwipe; lastSwipe = null;
@@ -575,6 +600,7 @@ function renderTurn() {
   stopListen();
   if (RP.i >= RP.turns.length) return renderRoleResult();
   const t = RP.turns[RP.i], pick = noSpeak(), mute = noListen();
+  if (RP.who == null || RP.exam) RP.who = someone(); // 상황마다 점원 한 명, 모의고사는 질문마다 다른 점원
   const opts = pick ? pickAnswers(t) : null;
   roleView.innerHTML = `
     <div class="chat ${pick ? 'picking' : RP.exam ? '' : 'practice'}">
@@ -603,7 +629,7 @@ function renderTurn() {
   const play = async () => {
     const id = ++playId;
     if (mute) await new Promise((r) => setTimeout(r, 2500)); // 소리 대신 읽을 시간
-    else await speak(t.q[0]);
+    else await speak(t.q[0], S.ttsRate, run.who);
     if (!pick && RP === run && run.i === turn && id === playId && run.exam && run.missed !== turn) answer(t, true);
   };
   if (!mute) $('#rpReplay').onclick = play;
@@ -812,12 +838,13 @@ function openSettings() {
   $('#travelMode').value = S.travelMode || 'auto';
   $('#ttsRate').value = S.ttsRate; $('#rateVal').textContent = `×${S.ttsRate}`;
   $('#theme').value = S.theme;
+  $('#voiceMode').value = S.voiceMode || 'mix';
   $('#speakQ').checked = S.speakQ !== false;
   $('#autoPlay').checked = !!S.autoPlay;
   $('#sound').checked = S.sound !== false;
   const notes = [];
   notes.push(SR ? '🎤 음성 인식 사용 가능' : '🎤 이 브라우저는 음성 인식 미지원 (안드로이드 크롬 권장)');
-  notes.push('speechSynthesis' in window ? `🔊 일본어 음성: ${jaVoice ? jaVoice.name : '기본 음성'}` : '🔊 음성 듣기 미지원');
+  notes.push('speechSynthesis' in window ? `🔊 일본어 음성: ${jaVoice ? jaVoice.name : '기본 음성'} · 목소리 ${people.length}명` : '🔊 음성 듣기 미지원');
   if (!window.isSecureContext) notes.push('⚠️ HTTPS가 아니라 마이크가 막힐 수 있어요');
   $('#speechNote').innerHTML = notes.join('<br>');
   $('#settingsOverlay').classList.remove('hidden');
@@ -825,6 +852,7 @@ function openSettings() {
 $('#settingsBtn').onclick = openSettings;
 $('#ddayBtn').onclick = openSettings;
 function closeSettings() {
+  voiceDemo++; hush();
   $('#settingsOverlay').classList.add('hidden');
   S.tripSet = true; save(); // 설정을 열어 출국일을 한 번 봤으면 더 묻지 않는다
   const tab = document.querySelector('.tab.active').dataset.view;
@@ -842,11 +870,20 @@ $('#nameKo').oninput = (e) => {
 $('#nameKana').oninput = (e) => { S.nameKana = toKata(e.target.value.trim()); applyName(); save(); };
 $('#travelMode').onchange = (e) => { S.travelMode = e.target.value; save(); renderTop(); };
 $('#ttsRate').oninput = (e) => { S.ttsRate = Number(e.target.value); $('#rateVal').textContent = `×${S.ttsRate}`; save(); };
+$('#voiceMode').onchange = (e) => { S.voiceMode = e.target.value; save(); };
+let voiceDemo = 0;
+$('#voiceTest').onclick = async () => {
+  const id = ++voiceDemo;
+  for (let i = 0; i < (S.voiceMode === 'one' ? 1 : people.length); i++) {
+    if (id !== voiceDemo || $('#settingsOverlay').classList.contains('hidden')) return;
+    await speak('いらっしゃいませ。何名様ですか', S.ttsRate, i);
+  }
+};
 $('#theme').onchange = (e) => { S.theme = e.target.value; save(); applyTheme(); };
 ['speakQ', 'autoPlay', 'sound'].forEach((k) => { $('#' + k).onchange = (e) => { S[k] = e.target.checked; if (k === 'speakQ') S.speakOffUntil = 0; save(); }; });
 $('#resetBtn').onclick = () => {
   if (!confirm('진도·스트릭·오답 노트를 모두 지울까요? 되돌릴 수 없어요.')) return;
-  const keep = { theme: S.theme, ttsRate: S.ttsRate, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, sound: S.sound, quiet: S.quiet, fav: S.fav };
+  const keep = { theme: S.theme, ttsRate: S.ttsRate, voiceMode: S.voiceMode, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, sound: S.sound, quiet: S.quiet, fav: S.fav };
   // 여행 준비로 넣어 둔 값은 진도가 아니므로 지우지 않는다
   ['tripSet', 'nameKo', 'nameKana', 'returnDate', 'travelMode', 'hotelName', 'hotelAddr', 'hotelTel', 'allergy', 'rate100'].forEach((k) => { if (S[k] != null) keep[k] = S[k]; });
   S = Object.assign(defaults(), keep); lastSwipe = null; srsInit(); save();

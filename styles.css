@@ -781,3 +781,30 @@ main { flex: 1; overflow: hidden; position: relative; }
   .chat .hint-box { padding-top: 8px; padding-bottom: 8px; }
   .chat .big-btn { padding-top: 9px; padding-bottom: 9px; }
 }
+
+/* ── 겹침 방지: 글자가 커져도 카드 글자는 제 칸 안에서만 ── */
+.card-body { overflow-x: hidden; overflow-y: auto; scrollbar-width: none; justify-content: safe center; }
+.card-body::-webkit-scrollbar { display: none; }
+.card-fit { flex: none; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.card-top, .card-tools, .card .result { flex: none; }
+.card-top { gap: 8px; white-space: nowrap; }
+/* 넘길 때 뜨는 도장이 위쪽 글씨와 섞이지 않게 */
+.stamp { top: 60px; background: var(--surface); z-index: 2; }
+/* 안내 말풍선은 아래 버튼을 가리지 않게 위쪽에 */
+.toast { top: calc(14px + env(safe-area-inset-top)); bottom: auto; pointer-events: none; border-radius: 18px; box-shadow: var(--shadow); width: max-content; word-break: keep-all; }
+.tool-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.voice-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+.voice-row .field { min-width: 0; }
+.voice-row .big-btn { padding: 11px 0; font-size: 15px; }
+@media (max-height: 700px) { .card-fit { gap: 6px; } }
+.card .result:not(:empty) { margin-top: 8px; }
+.top-row { gap: 10px; }
+/* 자리가 모자라면 '삿포로까지'만 통째로 숨기고 D-숫자는 남긴다 */
+.dday { min-width: 0; white-space: nowrap; flex-flow: row-reverse wrap; justify-content: flex-end; overflow: hidden; }
+.dday { font-size: 26px; height: 1.35em; }
+.dday-num { font-size: 1em; line-height: 1.35; }
+.dday-label { order: 1; }
+@media (max-width: 380px) { .dday { font-size: 22px; } }
+.dday-num, .top-right { flex: none; }
+.day-chip.today { outline-offset: -3px; }
+.voice-row select, .voice-row .big-btn { height: 46px; padding-top: 0; padding-bottom: 0; }

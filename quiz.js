@@ -271,6 +271,7 @@ function renderQ() {
   }
   const c = getCard(it.id);
   Q.answered = false; Q.sel = []; Q.tries = 0;
+  const who = Q.who = someone(); // 문제마다 다른 사람, 같은 문제 안에서는 같은 사람
   $('#qProg').style.width = `${(Q.done / Q.total) * 100}%`;
   $('#qCombo').textContent = Q.combo >= 2 ? `🔥 ${Q.combo}` : '';
   const foot = $('#qFoot');
@@ -346,10 +347,10 @@ function renderQ() {
   body.innerHTML = h;
   body.scrollTop = 0;
 
-  body.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => speak(ttsText(c), rateOf(c))));
-  body.querySelectorAll('[data-slow]').forEach((b) => (b.onclick = () => speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3))));
+  body.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => speak(ttsText(c), rateOf(c), who)));
+  body.querySelectorAll('[data-slow]').forEach((b) => (b.onclick = () => speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3), who)));
   if ($('#qSkipListen')) $('#qSkipListen').onclick = () => { S.listenOffUntil = Date.now() + 15 * 60 * 1000; save(); hush(); renderQ(); };
-  if (autoSay && !noListen()) setTimeout(() => { if (Q && Q.items[Q.i] === it) speak(ttsText(c), rateOf(c)); }, 250);
+  if (autoSay && !noListen()) setTimeout(() => { if (Q && Q.items[Q.i] === it) speak(ttsText(c), rateOf(c), who); }, 250);
 
   if (opts) body.querySelectorAll('.q-opt').forEach((b) => (b.onclick = () => {
     if (Q.answered) return;
@@ -441,7 +442,7 @@ function showResult(ok) {
       ${c.reply ? `<div class="fb-sub">💬 대답: <span class="jp">${esc(c.reply[0])}</span> · ${esc(c.reply[1])}</div>` : ''}
     </div>
     <button class="big-btn ${ok ? 'got' : 'again-solid'}" id="qNext">계속</button>`;
-  if (!noListen()) speak(ttsText(c));
+  if (!noListen()) speak(ttsText(c), S.ttsRate, Q.who);
   $('#qNext').onclick = () => { Q.i++; renderQ(); };
   $('#qNext').focus();
 }
