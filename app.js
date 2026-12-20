@@ -443,6 +443,7 @@ function bindCard(el, c) {
       if (!heard.length) { res.innerHTML = '<span class="ng">못 들었어요. 다시 눌러 말해 보세요</span>'; return; }
       const g = grade(heard, [[c.jp, c.kana]]);
       const pct = Math.round(g.score * 100);
+      feedbackFx(g.score >= PASS);
       revealJp();
       res.innerHTML = `인식: <span class="heard">${esc(g.heard)}</span><br>` +
         (g.score >= PASS ? `<span class="ok">✅ ${pct}% 통과!</span>` : `<span class="ng">${pct}% — 80% 넘으면 통과</span>`);
@@ -757,6 +758,7 @@ function selfCheck(t, why) {
   const go = (ok) => () => {
     if (RP !== run || run.i !== turn) return;
     if (!ok) run.missed = turn;
+    feedbackFx(ok);
     out.innerHTML = ok ? '<span class="ok">✅ 좋아요!</span>' : '<span class="ng">다음에 다시 만나요</span>';
     passTurn(t);
   };
@@ -791,12 +793,13 @@ async function answer(t, timed) {
 
   if (!heard.length) {
     out.innerHTML = timedOut ? '<span class="ng">⏰ 3초 초과! 아래 답을 보고 🎤로 다시 말해 보세요</span>' : '<span class="ng">못 들었어요. 다시 눌러 말해 보세요</span>';
-    if (timedOut) run.missed = turn;
+    if (timedOut) { run.missed = turn; feedbackFx(false); }
     if (run.exam) $('#hintBox').classList.remove('hidden');
     return;
   }
   const g = grade(heard, t.ok);
   const pass = g.score >= PASS;
+  feedbackFx(pass);
   $('#meArea').innerHTML = `<div class="bubble me"><div class="b-kana">${esc(g.heard)}</div><div class="b-ko">${Math.round(g.score * 100)}% ${pass ? '통과' : ''}</div></div>`;
   roleView.querySelector('[data-ko]').classList.remove('hidden');
   if (pass) {
@@ -968,7 +971,7 @@ $('#voiceTest').onclick = async () => {
   }
 };
 $('#theme').onchange = (e) => { S.theme = e.target.value; save(); applyTheme(); };
-['speakQ', 'autoPlay', 'recall', 'sound'].forEach((k) => { $('#' + k).onchange = (e) => { S[k] = e.target.checked; if (k === 'speakQ') S.speakOffUntil = 0; save(); }; });
+['speakQ', 'autoPlay', 'recall', 'sound'].forEach((k) => { $('#' + k).onchange = (e) => { S[k] = e.target.checked; if (k === 'speakQ') S.speakOffUntil = 0; save(); if (k === 'sound' && S.sound) feedbackFx(true); }; });
 $('#resetBtn').onclick = () => {
   if (!confirm('진도·스트릭·오답 노트를 모두 지울까요? 되돌릴 수 없어요.')) return;
   const keep = { theme: S.theme, ttsRate: S.ttsRate, voiceMode: S.voiceMode, tripDate: S.tripDate, hidePron: S.hidePron, speakQ: S.speakQ, autoPlay: S.autoPlay, recall: S.recall, sound: S.sound, quiet: S.quiet, fav: S.fav };

@@ -233,22 +233,31 @@ function makeItem(id, avoid) {
 
 /* ───────────── 효과음 · 진동 ───────────── */
 let actx = null;
+const FX_MS = 480; // 효과음이 끝난 뒤에 정답 음성을 튼다
+// 정답 = 밝게 올라가는 '딩동댕', 오답 = 낮게 두 번 '뿌뿌'. 폰 스피커에서도 들리게 배음을 섞는다
+function fxTone(ctx, ok, t) {
+  const out = ctx.createGain(); out.gain.value = ok ? 0.85 : 0.9; out.connect(ctx.destination);
+  const notes = ok ? [[784, 0, 0.16], [1047, 0.1, 0.18], [1568, 0.2, 0.32]] : [[208, 0, 0.16], [156, 0.2, 0.28]];
+  notes.forEach(([f, at, len]) => (ok ? [['sine', 1, 0.8], ['triangle', 2, 0.2]] : [['sawtooth', 1, 0.6], ['square', 2, 0.4]]).forEach(([type, mul, vol]) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), s = t + at;
+    o.type = type; o.frequency.value = f * mul;
+    g.gain.setValueAtTime(0.0001, s);
+    g.gain.exponentialRampToValueAtTime(vol, s + 0.012);
+    if (!ok) g.gain.setValueAtTime(vol, s + len * 0.6);
+    g.gain.exponentialRampToValueAtTime(0.0001, s + len);
+    o.connect(g).connect(out); o.start(s); o.stop(s + len + 0.02);
+  }));
+}
+const fxOn = () => S.sound !== false && !noListen();
 function feedbackFx(ok) {
-  if (S.sound !== false && !noListen()) {
-    try {
-      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
-      const t = actx.currentTime;
-      (ok ? [660, 990] : [330, 220]).forEach((f, k) => {
-        const o = actx.createOscillator(), g = actx.createGain(), s = t + k * 0.1;
-        o.type = ok ? 'sine' : 'triangle'; o.frequency.value = f;
-        g.gain.setValueAtTime(0.0001, s);
-        g.gain.exponentialRampToValueAtTime(0.18, s + 0.015);
-        g.gain.exponentialRampToValueAtTime(0.0001, s + 0.2);
-        o.connect(g).connect(actx.destination); o.start(s); o.stop(s + 0.22);
-      });
-    } catch {}
-  }
   if (navigator.vibrate) navigator.vibrate(ok ? 25 : [40, 60, 40]);
+  if (!fxOn()) return;
+  try {
+    if (!actx || actx.state === 'closed') actx = new (window.AudioContext || window.webkitAudioContext)();
+    const play = () => fxTone(actx, ok, actx.currentTime + 0.01);
+    // 앱을 내렸다 올리거나 마이크를 쓰면 폰이 소리 장치를 재운다. 깨운 뒤에 튼다
+    if (actx.state === 'running') play(); else actx.resume().then(play).catch(() => {});
+  } catch {}
 }
 
 /* ───────────── 시험 진행 ───────────── */
@@ -499,7 +508,8 @@ function showResult(ok, picked) {
   Q.answered = true;
   $('#toast').classList.add('hidden'); // 안내 말풍선이 정답을 가리지 않게
   Q.seen.add(Q.items[Q.i].id);
-  const it = Q.items[Q.i], c = getCard(it.id);
+  const run = Q, it = Q.items[Q.i], c = getCard(it.id);
+  hush(); // 문제 음성이 효과음과 겹치지 않게
   feedbackFx(ok);
   let gain = 0;
   if (ok) {
@@ -527,7 +537,7 @@ function showResult(ok, picked) {
       ${note ? `<div class="fb-pick">👆 내가 고른 것: <span class="jp">${esc(note)}</span></div>` : ''}
     </div>
     <button class="big-btn ${ok ? 'got' : 'again-solid'}" id="qNext">계속</button>`;
-  if (!noListen()) speak(ttsText(c), S.ttsRate, Q.who);
+  if (!noListen()) setTimeout(() => { if (Q === run && Q.answered && Q.items[Q.i] === it) speak(ttsText(c), S.ttsRate, Q.who); }, fxOn() ? FX_MS : 0);
   $('#qNext').onclick = () => { Q.i++; renderQ(); };
   $('#qNext').focus();
 }
