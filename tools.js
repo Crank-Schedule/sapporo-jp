@@ -14,9 +14,119 @@ function openTool(title, html, bind) {
   if (bind) bind($('#toolBody'));
 }
 function closeTool() {
+  hfStop();
   hush();
   $('#toolOverlay').classList.add('hidden');
 }
+
+/* ───────────── 흘려듣기 ───────────── */
+// 손 안 대고 계속 듣기: 일본어 두 번 → 한국어 뜻 (또는 뜻 먼저 듣고 떠올리기)
+let HF = null; // { ids, i, tok, playing, order, lock }
+const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+function hfPool() {
+  const learned = learnedIds();
+  if (learned.length < 4) return deckIds(currentDay()).filter((id) => CARDS[id]);
+  const due = dueTop(40);
+  const rest = learned.filter((id) => !due.includes(id)).sort((a, b) => S.srs[a].box - S.srs[b].box || Math.random() - 0.5);
+  return shuffle([...due, ...rest].slice(0, 40));
+}
+function speakKo(text) {
+  return new Promise((res) => {
+    if (!('speechSynthesis' in window)) return setTimeout(res, 1500);
+    speechSynthesis.cancel();
+    const u = lastUtter = new SpeechSynthesisUtterance(text.replace(/\s*\/\s*/g, ', ')); // '저기요 / 죄송합니다'의 빗금을 읽지 않게
+    const ko = speechSynthesis.getVoices().find((v) => /^ko/i.test(v.lang));
+    u.lang = 'ko-KR'; u.rate = 1; if (ko) u.voice = ko;
+    const t = setTimeout(res, 2500 + text.length * 300);
+    u.onend = u.onerror = () => { clearTimeout(t); res(); };
+    speechSynthesis.speak(u);
+  });
+}
+function hfLock(on) {
+  if (!HF) return;
+  if (on && !HF.lock && navigator.wakeLock) navigator.wakeLock.request('screen').then((l) => { if (HF && HF.playing) HF.lock = l; else l.release(); }).catch(() => {});
+  if (!on && HF.lock) { HF.lock.release().catch(() => {}); HF.lock = null; }
+}
+function hfDraw(stage) {
+  const box = $('#hfCard');
+  if (!HF || !box) return;
+  const c = CARDS[HF.ids[HF.i]];
+  const hideJp = HF.order === 'ko' && stage === 'think';
+  box.innerHTML = `
+    <div class="hf-no">${HF.i + 1} / ${HF.ids.length}${c.clerk ? ' · 점원 말' : ''}</div>
+    <div class="hf-jp jp">${hideJp ? '<span class="hf-q">일본어로 뭐라고 할까요?</span>' : esc(c.jp)}</div>
+    ${hideJp ? '' : `<div class="hf-kana jp">${esc(c.kana)}</div>${S.hidePron ? '' : `<div class="hf-pron">${esc(c.pron)}</div>`}`}
+    <div class="hf-mean">${esc(qm(c))}</div>`;
+  $('#hfPlay').textContent = HF.playing ? '⏸ 잠깐 멈춤' : '▶️ 계속 듣기';
+}
+async function hfLoop(tok) {
+  const alive = () => HF && HF.tok === tok;
+  while (alive()) {
+    const c = CARDS[HF.ids[HF.i]];
+    const jp = (n) => speak(ttsText(c), rateOf(c), n === 2 ? someone() : undefined);
+    if (HF.order === 'ko') {
+      hfDraw('think'); await speakKo(qm(c)); if (!alive()) return;
+      await nap(2500); if (!alive()) return; // 떠올릴 시간
+      hfDraw(); await jp(1); if (!alive()) return;
+      await nap(800); if (!alive()) return;
+      await jp(2);
+    } else {
+      hfDraw(); await jp(1); if (!alive()) return;
+      await nap(800); if (!alive()) return;
+      await jp(2); if (!alive()) return;
+      await nap(500); if (!alive()) return;
+      await speakKo(qm(c));
+    }
+    if (!alive()) return;
+    await nap(1500); if (!alive()) return;
+    if (++HF.i >= HF.ids.length) { HF.ids = hfPool(); HF.i = 0; }
+  }
+}
+function hfPlay() {
+  if (!HF) return;
+  HF.playing = true; hfLock(true);
+  hfLoop(++HF.tok);
+}
+function hfPause() {
+  if (!HF) return;
+  HF.playing = false; HF.tok++; hush(); hfLock(false); hfDraw();
+}
+function hfStop() { if (HF) { HF.tok++; hfLock(false); HF = null; } }
+function hfJump(d) {
+  if (!HF) return;
+  HF.i = (HF.i + d + HF.ids.length) % HF.ids.length;
+  HF.tok++; hush();
+  if (HF.playing) hfLoop(++HF.tok); else hfDraw();
+}
+function openHandsFree() {
+  hfStop();
+  const ids = hfPool();
+  if (!ids.length) return toast('아직 들을 문장이 없어요');
+  HF = { ids, i: 0, tok: 0, playing: false, order: S.hfOrder === 'ko' ? 'ko' : 'jp', lock: null };
+  openTool('🎧 흘려듣기', `
+    <p class="tr-desc">${learnedIds().length >= 4 ? '배운 문장을 복습할 때가 된 것부터' : '오늘 배울 문장을'} 계속 들려줘요. 걷거나 쉬면서 귀로만 따라 해 보세요. 화면은 켜 둔 채로 두세요.</p>
+    <div class="tr-chips">
+      <button class="chip" data-o="jp">일본어 두 번 → 뜻</button>
+      <button class="chip" data-o="ko">뜻 먼저 → 떠올리기</button>
+    </div>
+    <div class="hf-card" id="hfCard"></div>
+    <div class="hf-ctrl">
+      <button class="big-btn ghost" id="hfPrev" aria-label="이전">⏮</button>
+      <button class="big-btn" id="hfPlay"></button>
+      <button class="big-btn ghost" id="hfNext" aria-label="다음">⏭</button>
+    </div>`, (body) => {
+    const chips = () => body.querySelectorAll('[data-o]').forEach((b) => b.classList.toggle('on', b.dataset.o === HF.order));
+    body.querySelectorAll('[data-o]').forEach((b) => (b.onclick = () => {
+      if (!HF) return;
+      HF.order = S.hfOrder = b.dataset.o; save(); chips(); hfJump(0);
+    }));
+    $('#hfPlay').onclick = () => (HF.playing ? hfPause() : hfPlay());
+    $('#hfPrev').onclick = () => hfJump(-1);
+    $('#hfNext').onclick = () => hfJump(1);
+    chips(); hfDraw(); hfPlay();
+  });
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && HF && HF.playing) hfPause(); });
 
 /* ───────────── 글자 트레이너 ───────────── */
 const kanaMastered = (id) => { const r = (S.kana || {})[id]; return !!r && r.ok >= 2 && r.ok > r.ng * 2; };

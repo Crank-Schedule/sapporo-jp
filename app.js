@@ -57,12 +57,36 @@ CHEAT_EXTRA.forEach((c, i) => {
 const nameSlots = [];
 Object.values(CARDS).filter((c) => c.kana.includes('キム')).forEach((c) => nameSlots.push([c, { ...c }]));
 ROLEPLAY.forEach((s) => s.turns.forEach((t) => t.ok.filter((o) => o[1].includes('キム')).forEach((o) => nameSlots.push([o, o.slice()]))));
+// 가타카나 → 한글 발음 (パク → 파쿠, チョン → 춍). 앱의 다른 발음 표기와 같은 방식
+const KATA_KO = {};
+[['アイウエオ', '아이우에오'], ['カキクケコ', '카키쿠케코'], ['ガギグゲゴ', '가기구게고'], ['サシスセソ', '사시스세소'],
+  ['ザジズゼゾ', '자지즈제조'], ['タチツテト', '타치츠테토'], ['ダヂヅデド', '다지즈데도'], ['ナニヌネノ', '나니누네노'],
+  ['ハヒフヘホ', '하히후헤호'], ['バビブベボ', '바비부베보'], ['パピプペポ', '파피푸페포'], ['マミムメモ', '마미무메모'],
+  ['ヤユヨ', '야유요'], ['ラリルレロ', '라리루레로'], ['ワヲヴ', '와오부']].forEach(([k, h]) => [...k].forEach((ch, i) => (KATA_KO[ch] = h[i])));
+function kataKo(kana) {
+  const out = [];
+  const last = () => { const s = (out[out.length - 1] || '').charCodeAt(0) - 0xac00; return s >= 0 && s < 11172 ? s : -1; };
+  const set = (L, V, T) => (out[out.length - 1] = String.fromCharCode(0xac00 + (L * 21 + V) * 28 + T));
+  for (const ch of kana) {
+    const s = last(), L = Math.floor(s / 588), V = Math.floor((s % 588) / 28), T = s % 28;
+    if (KATA_KO[ch]) out.push(KATA_KO[ch]);
+    else if (ch === 'ー') out.push('-');
+    else if (s < 0 || T) out.push(ch);
+    else if (ch === 'ン') set(L, V, 4);
+    else if (ch === 'ッ') set(L, V, 19);
+    else if ('ャュョ'.includes(ch)) set(L, [2, 17, 12]['ャュョ'.indexOf(ch)], 0);
+    else if ('ァィゥェォ'.includes(ch)) { const i = 'ァィゥェォ'.indexOf(ch); set(L, V === 13 ? [9, 16, 13, 15, 14][i] : [0, 20, 13, 5, 8][i], 0); }
+    else out.push(ch);
+  }
+  return out.join('');
+}
 function applyName() {
   const ko = S.nameKo || '', kana = S.nameKana || 'キム';
   nameSlots.forEach(([o, base]) => Object.keys(base).forEach((k) => {
     if (typeof base[k] !== 'string') return;
     let v = base[k].replace('キム', kana);
-    if (S.nameKana && ko) v = v.replace('키무', ko).replace('예약한 김', `예약한 ${ko}`);
+    if (S.nameKana) v = v.replace('키무', kataKo(kana));
+    if (S.nameKana && ko) v = v.replace('예약한 김', `예약한 ${ko}`);
     o[k] = v;
   }));
 }

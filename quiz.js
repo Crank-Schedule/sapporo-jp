@@ -644,6 +644,9 @@ function renderTest() {
       <button class="test-big" data-t="weak" ${learned >= 4 ? '' : 'disabled'}>
         <span class="tb-ico">🎯</span><span><b>약점 집중</b><small>자주 틀린 문장·복습 상자 낮은 문장 10개</small></span>
       </button>
+      <button class="test-big" data-t="hf" ${noListen() ? 'disabled' : ''}>
+        <span class="tb-ico">🎧</span><span><b>흘려듣기</b><small>${noListen() ? '소리를 못 들을 때는 쉬어요' : '손 안 대고 계속 들어요 · 일본어 두 번 → 한국어 뜻'}</small></span>
+      </button>
     </div>
     <div id="trainerBox"></div>
     <div class="sec-title">주차별 시험 (배운 문장에서만 나와요)</div>
@@ -654,6 +657,7 @@ function renderTest() {
 
   const go = (title, pick, extra = {}) => startQuiz(Object.assign({ title, regen: () => ({ ids: pick() }), ids: pick() }, extra));
   view.querySelector('[data-t=mix]').onclick = startMix;
+  view.querySelector('[data-t=hf]').onclick = openHandsFree;
   if (half) view.querySelector('[data-t=resume]').onclick = resumeQuiz;
   view.querySelector('[data-t=due]').onclick = () => go('복습 테스트', () => dueTop(15));
   view.querySelector('[data-t=random]').onclick = () => go('랜덤 테스트', () => shuffle(learnedIds()).slice(0, 10));

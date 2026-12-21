@@ -657,6 +657,18 @@ main { flex: 1; overflow: hidden; position: relative; }
 .bc-addr { font-size: 26px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
 .bc-tel { font-size: 18px; }
 .bc-ko { font-size: 13px; color: #64748b; line-height: 1.5; }
+.hf-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 20px; padding: 22px 18px;
+  text-align: center; display: flex; flex-direction: column; justify-content: center; gap: 8px; min-height: 230px;
+}
+.hf-no { font-size: 13px; color: var(--muted); }
+.hf-jp { font-size: 28px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+.hf-q { font-size: 18px; color: var(--muted); }
+.hf-kana { font-size: 17px; color: var(--muted); overflow-wrap: anywhere; }
+.hf-pron { font-size: 15px; color: var(--accent); }
+.hf-mean { font-size: 19px; font-weight: 700; margin-top: 6px; }
+.hf-ctrl { display: grid; grid-template-columns: 64px 1fr 64px; gap: 10px; }
+.hf-ctrl .big-btn { padding-left: 0; padding-right: 0; }
 .link-btn { display: block; text-align: center; text-decoration: none; }
 .money-row { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: end; }
 .money-eq { font-size: 22px; color: var(--muted); padding-bottom: 12px; }
@@ -839,3 +851,4 @@ main { flex: 1; overflow: hidden; position: relative; }
 
 .test-big.resume { border-color: var(--accent); }
 @media (min-width: 800px) { #view-test .test-big.resume { grid-column: 1 / -1; } }
+@media (min-width: 800px) { #view-test .test-big[data-t=hf] { grid-column: 1 / -1; } }
