@@ -752,7 +752,7 @@ main { flex: 1; overflow: hidden; position: relative; }
 .ear-only > :not(.who):not(.ear-note) { display: none; }
 .bubble.clerk:not(.ear-only) .ear-note { display: none; }
 #rpOpts { width: 100%; }
-#rpOpts small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--muted); }
+#rpOpts small, .reply-opt small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--muted); }
 @media (min-width: 560px) { .quiet-opts { grid-template-columns: repeat(4, 1fr); } }
 @media (min-width: 800px) {
   #quietBox { grid-column: 1 / -1; grid-row: 2; }
@@ -852,3 +852,26 @@ main { flex: 1; overflow: hidden; position: relative; }
 .test-big.resume { border-color: var(--accent); }
 @media (min-width: 800px) { #view-test .test-big.resume { grid-column: 1 / -1; } }
 @media (min-width: 800px) { #view-test .test-big[data-t=hf] { grid-column: 1 / -1; } }
+
+/* ── 튜터 ── */
+.test-big.tutor { border-color: var(--accent); }
+@media (min-width: 800px) { #view-test .test-big.tutor, #view-test .test-big[data-t=reply] { grid-column: 1 / -1; } }
+.tu-tips { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.tu-tips p { margin: 0; font-size: 14px; line-height: 1.55; }
+.tu-tips p:first-child { font-weight: 700; }
+.tu-skills { display: flex; flex-direction: column; gap: 8px; }
+.tu-skill { display: grid; grid-template-columns: 112px 1fr 44px; align-items: center; gap: 10px; font-size: 14px; }
+.tu-skill b { text-align: right; font-variant-numeric: tabular-nums; }
+.tu-skill .mini-bar { margin: 0; width: auto; height: 6px; }
+.mini-bar i.low { background: var(--bad); }
+.tu-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+.tu-row > div { min-width: 0; }
+.tu-jp { font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.tu-sub { font-size: 13px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.tu-note { font-size: 12px; color: var(--bad); margin-top: 2px; overflow-wrap: anywhere; }
+.tu-row + .tu-row { margin-top: 8px; }
+.tu-pair { border-left: 3px solid var(--accent); padding-left: 10px; }
+.tu-vs { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.tu-log { display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.45; }
+.tu-log > div { overflow-wrap: anywhere; }
+.tu-log small { color: var(--muted); }

@@ -229,9 +229,112 @@ function startMix() {
     const script = S.kanaScript || 'h';
     ids.push(...pickKana(Object.values(kanaCards()).filter((c) => c.script === script && c.set === 'basic'), 13 - ids.length, 3));
     const nums = S.numSeen ? [...priceItems(S.priceLevel || 'easy', 1), ...timeItems(1)] : []; // 숫자 읽는 법을 본 뒤부터
-    return { items: [...fillItems(ids, 15 - nums.length), ...nums] };
+    const reps = pickReply(2, 1); // 점원 질문에 대답하기
+    return { items: [...fillItems(ids, 15 - nums.length - reps.length), ...nums, ...reps] };
   };
   startQuiz(Object.assign({ title: QUIET[quietKey()].mix, regen: build }, build()));
+}
+
+function startReplyQuiz() {
+  const pick = () => pickReply(10, 3);
+  startQuiz({ title: '질문에 대답하기', items: pick(), regen: () => ({ items: pick() }) });
+}
+
+/* ───────────── 튜터 ───────────── */
+// 시험 기록(quiz.js의 logAnswer)을 보고 약한 영역·자주 틀리는 문장·헷갈리는 짝을 찾아 따로 가르친다
+const SKILLS = {
+  listen: ['👂', '듣기', '듣기가 제일 약해요. 🎧 흘려듣기와 🐢 천천히 듣기를 먼저 하세요. 문장 끝 "~마스카"가 들리면 질문이에요.', ['listen']],
+  read: ['👀', '읽기', '글자 읽기에서 자주 막혀요. 글자 트레이너로 헷갈리는 글자부터 잡으면 문장도 빨리 읽혀요.', ['meaning', 'pron']],
+  recall: ['💭', '뜻 → 일본어', '뜻을 보고 일본어를 떠올리는 게 약해요. 학습 카드에서 "답 가리고 떠올리기"로 먼저 입으로 말해 보세요.', ['reverse']],
+  build: ['🧩', '문장 만들기', '문장 조립이 약해요. 끝말(です·ください·ますか)을 먼저 놓고 앞을 채우면 쉬워요.', ['build']],
+  speak: ['🗣️', '말하기', '말하기가 잘 안 알아들려요. 🐢 천천히로 듣고 바로 또박또박, 조금 크게 따라 해 보세요.', ['speak']],
+  reply: ['💬', '대답하기', '점원 질문에 대답하기가 약해요. 질문의 핵심 단어(何名様·袋·温め·お支払い)만 잡아도 대답이 정해져요.', []],
+};
+const okRate = (h) => (h && h.length ? [...h].filter((x) => x === '1').length / h.length : null);
+function skillRows() {
+  return Object.entries(SKILLS).map(([k, v]) => ({ k, v, h: (S.skill || {})[k] || '' })).filter((r) => r.h.length);
+}
+function weakSkill() {
+  const rows = skillRows().filter((r) => r.h.length >= 8).sort((a, b) => okRate(a.h) - okRate(b.h));
+  return rows.length && okRate(rows[0].h) < 0.8 ? rows[0] : null;
+}
+const knownId = (id) => !!getCard(id) && (!CARDS[id] || taught(id)) && (!id.startsWith('r:') || replyKnown(id));
+function weakIds(n) {
+  return Object.keys(S.hist || {}).filter(knownId).map((id) => [tutorMiss(id), id]).filter((p) => p[0] >= 1).sort((a, b) => b[0] - a[0]).slice(0, n).map((p) => p[1]);
+}
+const conquered = () => Object.entries(S.hist || {}).filter(([id, h]) => h.includes('0') && /111$/.test(h) && knownId(id)).map(([id]) => id);
+// 최근 30일, 정답 A 자리에 B를 고른 짝
+function confusions(n) {
+  const cnt = new Map();
+  (S.miss || []).filter((m) => m.p && dayDiff(m.t, todayStr()) <= 30).forEach((m) => {
+    const k = [m.id, m.p].sort().join('|');
+    cnt.set(k, (cnt.get(k) || 0) + 1);
+  });
+  return [...cnt].sort((a, b) => b[1] - a[1]).map(([k, c]) => [...k.split('|'), c]).filter(([a, b]) => knownId(a) && knownId(b)).slice(0, n);
+}
+// 내가 고른 것: 대답 문제는 고른 대답 그대로, 나머지는 그 말이 원래 어느 문장인지
+const pickTxt = (m) => { const x = m.p && getCard(m.p); return m.ty === 'reply' && m.v ? m.v : x ? label(x) : ''; };
+const lastMiss = (id) => (S.miss || []).filter((m) => m.id === id).pop();
+const answers = () => skillRows().reduce((n, r) => n + r.h.length, 0);
+function tutorTips() {
+  if (answers() < 10) return ['아직 기록이 적어요. 시험을 몇 번 풀면 자주 틀리는 것을 찾아서 따로 가르쳐 줄게요.'];
+  const tips = [], ws = weakSkill(), wk = weakIds(1)[0], cf = confusions(1)[0], cq = conquered().length;
+  if (wk) { const c = getCard(wk), h = S.hist[wk]; tips.push(`「${c.rq || c.kanaItem ? c.kana || c.jp : face(c)}」를 최근 ${h.length}번 중 ${[...h].filter((x) => x === '0').length}번 틀렸어요. 맞춤 수업에 넣었어요.`); }
+  if (ws) tips.push(`${ws.v[2]} (최근 정답률 ${Math.round(okRate(ws.h) * 100)}%)`);
+  if (cf) { const [a, b] = [getCard(cf[0]), getCard(cf[1])]; tips.push(`「${label(a)}」와 「${label(b)}」를 헷갈려요. 둘을 나란히 놓고 비교해 보세요.`); }
+  if (cq) tips.push(`틀렸던 것 중 ${cq}개는 이제 3번 연속 맞혔어요 👏`);
+  if (!tips.length) tips.push('요즘 거의 안 틀려요. 이 기세로 복습만 이어 가세요 👍');
+  return tips;
+}
+const label = (c) => (c.kanaItem ? c.jp : c.rq ? c.kana : face(c));
+function tutorLine(c, extra = '') {
+  const sub = c.rq ? `${c.mean} → 대답: ${c.ok[0][1]}` : c.kanaItem ? c.pron : `${c.pron} · ${qm(c)}`;
+  return `<div class="tu-row"><div><div class="tu-jp jp">${esc(label(c))}</div><div class="tu-sub">${esc(sub)}</div>${extra}</div>${noListen() ? '' : `<button class="chip" data-tsay="${esc(c.id)}">🔊</button>`}</div>`;
+}
+// 맞춤 수업: 헷갈린 짝 → 자주 틀린 것(틀렸던 형식으로) → 약한 영역 → 대답하기, 모자라면 복습할 것
+function tutorItems() {
+  const items = [], used = new Set();
+  const add = (id, type) => {
+    if (items.length >= 14 || !knownId(id)) return;
+    const ok = type && typesFor(getCard(id)).includes(type);
+    if (used.has(id) && (!ok || items.some((x) => x.id === id && x.type === type))) return; // 같은 문장은 다른 형식일 때만 한 번 더
+    items.push(ok ? { id, type } : makeItem(id)); used.add(id);
+  };
+  confusions(2).forEach(([a, b]) => { add(a, 'meaning'); add(b, 'meaning'); });
+  weakIds(6).forEach((id) => { const m = lastMiss(id); add(id, m && m.ty); });
+  const ws = weakSkill();
+  if (ws && ws.k !== 'reply') shuffle(learnedIds()).filter((id) => !used.has(id)).slice(0, 12).forEach((id) => {
+    const t = ws.v[3].find((x) => typesFor(CARDS[id]).includes(x));
+    if (t && items.filter((x) => x.type === t).length < 4) add(id, t);
+  });
+  pickReply(ws && ws.k === 'reply' ? 4 : 2, 0).forEach((x) => { if (!used.has(x.id) && items.length < 14) { items.push(x); used.add(x.id); } });
+  dueTop(12).forEach((id) => { if (items.length < 12 && !used.has(id)) add(id); });
+  return items;
+}
+function startTutor() {
+  const items = tutorItems();
+  if (items.length < 3) return toast('맞춤 수업을 만들 기록이 아직 적어요');
+  closeTool();
+  startQuiz({ title: '튜터 맞춤 수업', items, regen: () => ({ items: tutorItems() }) });
+}
+function openTutor() {
+  const rows = skillRows(), weak = weakIds(5), cf = confusions(3), cq = conquered().slice(-6);
+  const recent = (S.miss || []).slice(-15).reverse().filter((m) => getCard(m.id));
+  const TY = { listen: '듣기', klisten: '듣기', tlisten: '시간 듣기', price: '금액 듣기', meaning: '뜻', pron: '읽기', kread: '글자 읽기', tread: '시간 읽기', reverse: '뜻→일본어', kpick: '소리→글자', build: '조립', speak: '말하기', reply: '대답' };
+  openTool('🧑‍🏫 튜터', `
+    <div class="tu-tips">${tutorTips().map((t) => `<p>${esc(t)}</p>`).join('')}</div>
+    <button class="big-btn" id="tuGo">🎯 맞춤 수업 시작</button>
+    ${rows.length ? `<div class="sec-title">영역별 정답률 <small>(최근 40문제)</small></div>
+    <div class="tu-skills">${rows.map((r) => { const p = Math.round(okRate(r.h) * 100); return `<div class="tu-skill"><span>${r.v[0]} ${r.v[1]}</span><div class="mini-bar"><i class="${p < 70 ? 'low' : ''}" style="width:${p}%"></i></div><b>${p}%</b></div>`; }).join('')}</div>` : ''}
+    ${weak.length ? `<div class="sec-title">자주 틀리는 것</div>${weak.map((id) => { const h = S.hist[id], m = lastMiss(id), pk = m && pickTxt(m);
+      return tutorLine(getCard(id), `<div class="tu-note">최근 ${h.length}번 중 ${[...h].filter((v) => v === '0').length}번 틀림${pk ? ` · ${m.ty === 'reply' ? '대답을 ' : ''}${esc(pk)}(으)로 착각` : m && m.v ? ` · 들린 말: ${esc(m.v)}` : ''}</div>`); }).join('')}` : ''}
+    ${cf.length ? `<div class="sec-title">헷갈리는 짝</div>${cf.map(([a, b, n]) => `<div class="tu-pair"><div class="tu-vs">${n}번 헷갈림</div>${tutorLine(getCard(a))}${tutorLine(getCard(b))}</div>`).join('')}` : ''}
+    ${cq.length ? `<div class="sec-title">극복한 것 ✓ <small>(최근 3번 연속 정답)</small></div><div class="tr-chips">${cq.map((id) => `<span class="chip on jp">${esc(label(getCard(id)))}</span>`).join('')}</div>` : ''}
+    ${recent.length ? `<div class="sec-title">최근 틀린 기록</div><div class="tu-log">${recent.map((m) => { const c = getCard(m.id), pk = pickTxt(m);
+      return `<div><small>${m.t.slice(5).replace('-', '/')} · ${TY[m.ty] || ''}</small> <span class="jp">${esc(c.price ? c.mean : label(c))}</span>${pk ? ` ← <span class="jp">${esc(pk)}</span> 고름` : m.v ? ` ← ${esc(m.v)}${m.ty === 'speak' ? '(으)로 들림' : ''}` : ''}</div>`; }).join('')}</div>` : ''}`, (body) => {
+    $('#tuGo').onclick = startTutor;
+    body.querySelectorAll('[data-tsay]').forEach((b) => (b.onclick = () => { const c = getCard(b.dataset.tsay); speak(ttsText(c), rateOf(c)); }));
+  });
 }
 
 function startKanaQuiz() {
