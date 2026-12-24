@@ -53,9 +53,18 @@ DAILY.forEach((c, i) => {
   const id = `d-${i}`;
   CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: c[4] === 'c', cat: '🚫 소스 빼기', daily: true, core: i < DAILY_CORE, reply: c[5] };
 });
+PATTERNS.forEach((p) => p.ex.forEach((c, i) => {
+  const id = `g-${p.k}-${i}`;
+  CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: false, cat: '🧱 기본 문형', gram: true };
+}));
 CHEAT_EXTRA.forEach((c, i) => {
   const id = `x-${i}`;
   CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: false, cat: c[4], extra: true };
+});
+// 문장마다 어떤 기본 문형인지 표시 (점원의 '~ください'는 '기다려 주세요' 같은 존댓말이라 뺀다)
+Object.values(CARDS).forEach((c) => {
+  const p = c.menu ? null : PAT_ORDER.find((x) => x.re.test(c.kana));
+  c.pat = p && !(c.clerk && p.k === 'kudasai') ? p.k : null;
 });
 // 예약 이름을 바꾸면 체크인 문장과 호텔 롤플레잉에 같이 반영한다 (원본은 キム)
 const nameSlots = [];
@@ -388,10 +397,10 @@ function cardHTML(c, idx, total) {
     </div>
     <div class="card-body"><div class="card-fit ${ask}">
       <div class="c-side jp-side">${peek('ask-jp', '일본어로 뭐였죠?')}
-      ${c.jp !== c.kana ? `<div class="c-jp">${esc(c.jp)}</div>` : ''}
-      <div class="c-kana ${c.kana.length > 15 ? 'xlong' : c.kana.length > 10 ? 'long' : ''}">${esc(c.kana)}</div>
-      <div class="c-pron ${pronMasked ? 'masked' : ''}">${esc(c.pron)}</div></div>
-      <div class="c-side mean-side">${peek('ask-mean', '무슨 뜻이었죠?')}<div class="c-mean">${esc(c.mean)}</div></div>
+      ${c.jp !== c.kana ? `<div class="c-jp">${patHl(c, c.jp)}</div>` : ''}
+      <div class="c-kana ${c.kana.length > 15 ? 'xlong' : c.kana.length > 10 ? 'long' : ''}">${patHl(c, c.kana)}</div>
+      <div class="c-pron ${pronMasked ? 'masked' : ''}">${esc(c.pron)}</div>${c.clerk ? '' : patNote(c)}</div>
+      <div class="c-side mean-side">${peek('ask-mean', '무슨 뜻이었죠?')}<div class="c-mean">${esc(c.mean)}</div>${c.clerk ? patNote(c) : ''}</div>
     </div></div>
     <div class="result"></div>
     <div class="card-tools">
@@ -551,13 +560,21 @@ function startDayQuiz(day) {
 function dayQuizArgs(day) {
   const d = dayById(day);
   const ids = (S.session && S.session.key === sessionKey(day) && S.session.ids) || deckIds(day);
-  const pickExtra = () => dueTop(5, (id) => !ids.includes(id) && !CARDS[id].daily);
+  // 요즘 틀린 것부터, 남는 자리는 복습할 때가 된 문장으로
+  const pickExtra = () => {
+    const weak = focusIds(4, (id) => !ids.includes(id));
+    return [...weak, ...dueTop(5 - weak.length, (id) => !ids.includes(id) && !weak.includes(id) && !CARDS[id].daily)];
+  };
+  const more = () => {
+    const extra = pickExtra(), g = patItems([...ids, ...extra]);
+    return { extra, pats: g.pats, extraItems: [...prices(), ...dailyItems(), ...g.items] };
+  };
   // Day 5(가격) 이후로는 매일 금액 듣기 2문제를 섞는다
   const prices = () => (day >= 5 ? priceItems(day >= 12 ? 'mid' : 'easy', 2) : []);
   return {
     title: `Day ${day} 시험`, day,
-    ids, perCard: d.review ? 1 : 2, extra: pickExtra(), extraItems: [...prices(), ...dailyItems()],
-    regen: () => ({ extra: pickExtra(), extraItems: [...prices(), ...dailyItems()] }),
+    ids, perCard: d.review ? 1 : 2, ...more(),
+    regen: more,
     onFinish: () => { if (!S.completed[day]) S.completed[day] = todayStr(); save(); },
   };
 }
@@ -868,7 +885,7 @@ function renderRoleResult() {
 }
 
 /* ───────────── 치트키 사전 ───────────── */
-const CATS = ['전체', '⭐ 즐겨찾기', '🚫 소스 빼기', '점원 말', '기본', '식당', '메뉴판', '이동', '편의점', '쇼핑', '숙소', '긴급'];
+const CATS = ['전체', '⭐ 즐겨찾기', '🚫 소스 빼기', '🧱 기본 문형', '점원 말', '기본', '식당', '메뉴판', '이동', '편의점', '쇼핑', '숙소', '긴급'];
 let cheatCat = '전체';
 function renderCheat() {
   renderTravelBox();

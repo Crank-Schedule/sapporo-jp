@@ -21,7 +21,7 @@ function closeTool() {
 
 /* ───────────── 흘려듣기 ───────────── */
 // 손 안 대고 계속 듣기: 일본어 두 번 → 한국어 뜻 (또는 뜻 먼저 듣고 떠올리기)
-let HF = null; // { ids, i, tok, playing, order, lock }
+let HF = null; // { ids, i, tok, playing, order, lock, pool }
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 function hfPool() {
   const learned = learnedIds();
@@ -54,8 +54,8 @@ function hfDraw(stage) {
   const hideJp = HF.order === 'ko' && stage === 'think';
   box.innerHTML = `
     <div class="hf-no">${HF.i + 1} / ${HF.ids.length}${c.clerk ? ' · 점원 말' : ''}</div>
-    <div class="hf-jp jp">${hideJp ? '<span class="hf-q">일본어로 뭐라고 할까요?</span>' : esc(c.jp)}</div>
-    ${hideJp ? '' : `<div class="hf-kana jp">${esc(c.kana)}</div>${S.hidePron ? '' : `<div class="hf-pron">${esc(c.pron)}</div>`}`}
+    <div class="hf-jp jp">${hideJp ? '<span class="hf-q">일본어로 뭐라고 할까요?</span>' : patHl(c, c.jp)}</div>
+    ${hideJp ? '' : `<div class="hf-kana jp">${patHl(c, c.kana)}</div>${S.hidePron ? '' : `<div class="hf-pron">${esc(c.pron)}</div>`}`}
     <div class="hf-mean">${esc(qm(c))}</div>`;
   $('#hfPlay').textContent = HF.playing ? '⏸ 잠깐 멈춤' : '▶️ 계속 듣기';
 }
@@ -79,7 +79,7 @@ async function hfLoop(tok) {
     }
     if (!alive()) return;
     await nap(1500); if (!alive()) return;
-    if (++HF.i >= HF.ids.length) { HF.ids = hfPool(); HF.i = 0; }
+    if (++HF.i >= HF.ids.length) { HF.ids = HF.pool(); HF.i = 0; }
   }
 }
 function hfPlay() {
@@ -98,13 +98,13 @@ function hfJump(d) {
   HF.tok++; hush();
   if (HF.playing) hfLoop(++HF.tok); else hfDraw();
 }
-function openHandsFree() {
+function openHandsFree(pats) {
   hfStop();
-  const ids = hfPool();
+  const pool = pats === true ? patPool : hfPool, ids = pool();
   if (!ids.length) return toast('아직 들을 문장이 없어요');
-  HF = { ids, i: 0, tok: 0, playing: false, order: S.hfOrder === 'ko' ? 'ko' : 'jp', lock: null };
-  openTool('🎧 흘려듣기', `
-    <p class="tr-desc">${learnedIds().length >= 4 ? '배운 문장을 복습할 때가 된 것부터' : '오늘 배울 문장을'} 계속 들려줘요. 걷거나 쉬면서 귀로만 따라 해 보세요. 화면은 켜 둔 채로 두세요.</p>
+  HF = { ids, i: 0, tok: 0, playing: false, pool, order: S.hfOrder === 'ko' ? 'ko' : 'jp', lock: null };
+  openTool(pats === true ? '🎧 문형 흘려듣기' : '🎧 흘려듣기', `
+    <p class="tr-desc">${pats === true ? '기본 문형 예문을' : learnedIds().length >= 4 ? '배운 문장을 복습할 때가 된 것부터' : '오늘 배울 문장을'} 계속 들려줘요. 걷거나 쉬면서 귀로만 따라 해 보세요. 화면은 켜 둔 채로 두세요.</p>
     <div class="tr-chips">
       <button class="chip" data-o="jp">일본어 두 번 → 뜻</button>
       <button class="chip" data-o="ko">뜻 먼저 → 떠올리기</button>
@@ -236,7 +236,8 @@ function startDaily() {
 function startMix() {
   const build = () => {
     // 밀린 복습이 많으면 새 단어 대신 복습으로 채운다
-    const plain = (id) => !CARDS[id].daily;
+    const weak = focusIds(5, (id) => !CARDS[id] || !CARDS[id].daily); // 요즘 틀린 것 먼저
+    const plain = (id) => !CARDS[id].daily && !weak.includes(id);
     const due = dueTop(dueIds().length > 20 ? 11 : 7, plain);
     const fresh = (list, n) => list.filter((id) => !ids.includes(id)).slice(0, Math.max(0, n));
     const ids = [...due];
@@ -247,8 +248,9 @@ function startMix() {
     ids.push(...pickKana(Object.values(kanaCards()).filter((c) => c.script === script && c.set === 'basic'), 13 - ids.length, 3));
     const nums = S.numSeen ? [...priceItems(S.priceLevel || 'easy', 1), ...timeItems(1)] : []; // 숫자 읽는 법을 본 뒤부터
     const reps = pickReply(2, 1); // 점원 질문에 대답하기
-    const must = dailyItems();
-    return { items: [...fillItems(ids, 15 - nums.length - reps.length - must.length), ...nums, ...reps, ...must] };
+    const g = patItems([...weak, ...ids]);
+    const must = [...weak.map((id) => makeItem(id)), ...dailyItems(), ...g.items, ...nums, ...reps];
+    return { pats: g.pats, items: [...fillItems(ids.filter((id) => !weak.includes(id)), 20 - must.length), ...must] };
   };
   startQuiz(Object.assign({ title: QUIET[quietKey()].mix, regen: build }, build()));
 }
@@ -258,13 +260,105 @@ function startReplyQuiz() {
   startQuiz({ title: '질문에 대답하기', items: pick(), regen: () => ({ items: pick() }) });
 }
 
+/* ───────────── 틀린 것 위주로 ───────────── */
+// 요즘 틀린 것(최근에 틀릴수록 먼저)에서 n개. 서로 다른 날 3번 연속 맞히면 여기서 빠진다
+function focusIds(n, test = () => true) {
+  const weak = weakIds(200).filter(test), old = wrongIds().reverse().filter((id) => !weak.includes(id) && !/111$/.test((S.hist || {})[id] || '') && test(id));
+  const all = [...weak, ...old], top = Math.ceil(n / 2); // 제일 많이 틀린 절반은 반드시, 나머지는 돌아가며
+  return [...all.slice(0, top), ...shuffle(all.slice(top, n + 5)).slice(0, n - top)];
+}
+// 시험이 끝난 뒤 '틀린 것만 더': 형식을 바꿔 두세 번씩, 같은 문형의 다른 문장도 섞는다
+function startMissed(missed) {
+  const build = () => {
+    const ids = missed.map((id) => (id.startsWith('p:') ? newPriceId(id.split(':')[1]) : id));
+    const pats = [...new Set(missed.map((id) => CARDS[id] && CARDS[id].pat).filter(Boolean))];
+    const kin = shuffle(learnedIds().filter((id) => pats.includes(CARDS[id].pat) && !CARDS[id].clerk && !missed.includes(id))).slice(0, 3);
+    return { items: [...fillItems(ids, Math.min(15, Math.max(ids.length, Math.min(ids.length * 3, 9)))), ...kin.map((id) => makeItem(id))] };
+  };
+  startQuiz({ title: '틀린 것만 더', items: build().items, regen: build });
+}
+
+/* ───────────── 기본 문형 ───────────── */
+const patCards = (k) => Object.values(CARDS).filter((c) => c.pat === k && !c.clerk && !c.extra && !c.daily).map((c) => c.id);
+const patMiss = (k) => patCards(k).reduce((n, id) => n + tutorMiss(id), 0);
+// 문장이 많은 문형이 늘 1등이 되지 않게, 푼 문장 수로 나눈 값으로 비교한다
+const patWeak = (k) => { const n = patCards(k).filter((id) => (S.hist || {})[id]).length; return n ? patMiss(k) / Math.max(n, 3) : 0; };
+// 오늘의 문형 2개: 하나는 아직 안 본 것(다 봤으면 오래된 것), 하나는 자주 틀리는 것. 하루 동안 바뀌지 않는다
+function todayPats() {
+  const t = todayStr();
+  if (S.patDay && S.patDay.on === t && S.patDay.keys.every(patBy)) return S.patDay.keys;
+  const on = S.patOn || {}, ks = PATTERNS.map((p) => p.k);
+  const next = [...ks.filter((k) => !on[k]), ...ks.filter((k) => on[k]).sort((a, b) => (on[a] < on[b] ? -1 : on[a] > on[b] ? 1 : 0))];
+  const weak = ks.filter((k) => on[k] && k !== next[0] && dayDiff(on[k], t) >= 2 && patWeak(k) >= 0.5).sort((a, b) => patWeak(b) - patWeak(a))[0]; // 이틀 연속 같은 문형은 피한다
+  S.patDay = { on: t, keys: [next[0], weak || next[1]] };
+  save();
+  return S.patDay.keys;
+}
+const patDone = () => todayPats().every((k) => (S.patOn || {})[k] === todayStr());
+// 문형 하나에서 n문장: 새 예문 하나 + 아는 문장 중 약한 것
+function pickPat(k, n, avoid = [], newMax = 1) {
+  const all = patCards(k).filter((id) => !avoid.includes(id));
+  const score = (id) => (S.srs[id] ? S.srs[id].box * 2 : 0) - tutorMiss(id) * 2 + Math.random() * 3;
+  const known = all.filter(taught), fresh = all.filter((id) => !taught(id) && CARDS[id].gram);
+  return blend((m) => weakest(known, score, m), fresh, n, Math.max(newMax, n - known.length));
+}
+// 시험마다 오늘의 문형에서 두 문제씩: 하나는 끝말 고르기, 하나는 다른 형식
+function patItems(avoid) {
+  const pats = todayPats();
+  return { pats, items: pats.flatMap((k) => pickPat(k, 2, avoid).map((id, i) => (i ? makeItem(id, 'fill') : { id, type: 'fill' }))) };
+}
+function startPat(keys) {
+  const build = () => ({ pats: keys, items: keys.flatMap((k) => {
+    const ids = pickPat(k, keys.length > 1 ? 3 : 5, [], 2);
+    return [...ids.map((id) => ({ id, type: 'fill' })), ...ids.map((id) => makeItem(id, 'fill'))];
+  }) });
+  closeTool();
+  startQuiz(Object.assign({ title: keys.length > 1 ? '매일 기본 문형' : `문형 ${patBy(keys[0]).form}`, regen: build }, build()));
+}
+// 문형 예문 흘려듣기: 오늘의 문형부터
+function patPool() {
+  const today = todayPats();
+  return [...today, ...shuffle(PATTERNS.map((p) => p.k).filter((k) => !today.includes(k)))].flatMap((k) => PATTERNS.find((p) => p.k === k).ex.map((_, i) => `g-${k}-${i}`));
+}
+function openPatterns() {
+  hush();
+  const today = todayPats(), on = S.patOn || {};
+  const row = (p) => {
+    const h = patCards(p.k).map((id) => (S.hist || {})[id] || '').join('');
+    return `<button class="pat-row" data-pat="${p.k}"><span><b class="jp">${esc(p.form)}</b><small>${esc(p.mean)} · ${esc(p.en)}</small></span><i>${!on[p.k] ? '🆕' : h ? `${Math.round(okRate(h) * 100)}%` : '✓'}</i></button>`;
+  };
+  openTool('🧱 기본 문형', `
+    <p class="tr-desc">여행 말의 대부분은 이 ${PATTERNS.length}개 끝말로 만들어요. 앞의 단어만 바꾸면 돼요. 매일 2개씩 돌아가며 나와요.</p>
+    <div class="row-btns"><button class="big-btn ghost" id="patHf" ${noListen() ? 'disabled' : ''}>🎧 흘려듣기</button><button class="big-btn" id="patGo">✏️ 오늘 문제</button></div>
+    <div class="sec-title">오늘의 문형</div>${today.map((k) => row(patBy(k))).join('')}
+    <div class="sec-title">전체</div>${PATTERNS.filter((p) => !today.includes(p.k)).map(row).join('')}`, (body) => {
+    $('#patHf').onclick = () => openHandsFree(true);
+    $('#patGo').onclick = () => startPat(today);
+    body.querySelectorAll('[data-pat]').forEach((b) => (b.onclick = () => openPattern(b.dataset.pat)));
+  });
+}
+function openPattern(k) {
+  const p = patBy(k), own = p.ex.map((_, i) => `g-${k}-${i}`), more = patCards(k).filter((id) => !own.includes(id) && taught(id)).slice(0, 6);
+  const line = (id) => { const c = CARDS[id]; return `<div class="tu-row"><div><div class="tu-jp jp">${patHl(c, c.kana)}</div><div class="tu-sub">${esc(S.hidePron ? c.mean : `${c.pron} · ${c.mean}`)}</div></div>${noListen() ? '' : `<button class="chip" data-tsay="${id}">🔊</button>`}</div>`; };
+  openTool('🧱 기본 문형', `
+    <div class="pat-top"><div class="pat-form jp">${esc(p.form)}</div><div class="teach-pron">${esc(p.pron)}</div><div class="q-ko">${esc(p.mean)}</div><div class="pat-en">${esc(p.en)}</div></div>
+    <p class="tr-desc">${esc(p.tip)}</p>
+    <div class="row-btns"><button class="big-btn ghost" id="patBack">← 목록</button><button class="big-btn" id="patOne">✏️ 문제 풀기</button></div>
+    <div class="sec-title">단어만 바꿔 말하기</div>${own.map(line).join('')}
+    ${more.length ? `<div class="sec-title">이미 배운 문장에도 있어요</div>${more.map(line).join('')}` : ''}`, (body) => {
+    $('#patBack').onclick = openPatterns;
+    $('#patOne').onclick = () => startPat([k]);
+    body.querySelectorAll('[data-tsay]').forEach((b) => (b.onclick = () => { const c = CARDS[b.dataset.tsay]; speak(ttsText(c), rateOf(c)); }));
+  });
+}
+
 /* ───────────── 튜터 ───────────── */
 // 시험 기록(quiz.js의 logAnswer)을 보고 약한 영역·자주 틀리는 문장·헷갈리는 짝을 찾아 따로 가르친다
 const SKILLS = {
   listen: ['👂', '듣기', '듣기가 제일 약해요. 🎧 흘려듣기와 🐢 천천히 듣기를 먼저 하세요. 문장 끝 "~마스카"가 들리면 질문이에요.', ['listen']],
   read: ['👀', '읽기', '글자 읽기에서 자주 막혀요. 글자 트레이너로 헷갈리는 글자부터 잡으면 문장도 빨리 읽혀요.', ['meaning', 'pron']],
   recall: ['💭', '뜻 → 일본어', '뜻을 보고 일본어를 떠올리는 게 약해요. 학습 카드에서 "답 가리고 떠올리기"로 먼저 입으로 말해 보세요.', ['reverse']],
-  build: ['🧩', '문장 만들기', '문장 조립이 약해요. 끝말(です·ください·ますか)을 먼저 놓고 앞을 채우면 쉬워요.', ['build']],
+  build: ['🧩', '문장 만들기', '문장 조립이 약해요. 끝말(です·ください·ますか)을 먼저 놓고 앞을 채우면 쉬워요. 🧱 기본 문형에서 끝말만 모아 연습할 수 있어요.', ['build', 'fill']],
   speak: ['🗣️', '말하기', '말하기가 잘 안 알아들려요. 🐢 천천히로 듣고 바로 또박또박, 조금 크게 따라 해 보세요.', ['speak']],
   reply: ['💬', '대답하기', '점원 질문에 대답하기가 약해요. 질문의 핵심 단어(何名様·袋·温め·お支払い)만 잡아도 대답이 정해져요.', []],
 };
@@ -298,6 +392,8 @@ function tutorTips() {
   if (answers() < 10) return ['아직 기록이 적어요. 시험을 몇 번 풀면 자주 틀리는 것을 찾아서 따로 가르쳐 줄게요.'];
   const tips = [], ws = weakSkill(), wk = weakIds(1)[0], cf = confusions(1)[0], cq = conquered().length;
   if (wk) { const c = getCard(wk), h = S.hist[wk]; tips.push(`「${c.rq || c.kanaItem ? c.kana || c.jp : face(c)}」를 최근 ${h.length}번 중 ${[...h].filter((x) => x === '0').length}번 틀렸어요. 맞춤 수업에 넣었어요.`); }
+  const wp = PATTERNS.map((p) => [patWeak(p.k), p]).sort((a, b) => b[0] - a[0])[0];
+  if (wp[0] >= 0.8) tips.push(`「${wp[1].form}」 문형을 자주 틀려요. ${wp[1].mean} (${wp[1].en}). ${wp[1].tip}`);
   if (ws) tips.push(`${ws.v[2]} (최근 정답률 ${Math.round(okRate(ws.h) * 100)}%)`);
   if (cf) { const [a, b] = [getCard(cf[0]), getCard(cf[1])]; tips.push(`「${label(a)}」와 「${label(b)}」를 헷갈려요. 둘을 나란히 놓고 비교해 보세요.`); }
   if (cq) tips.push(`틀렸던 것 중 ${cq}개는 이제 3번 연속 맞혔어요 👏`);
@@ -320,6 +416,8 @@ function tutorItems() {
   };
   confusions(2).forEach(([a, b]) => { add(a, 'meaning'); add(b, 'meaning'); });
   weakIds(6).forEach((id) => { const m = lastMiss(id); add(id, m && m.ty); });
+  const wp = PATTERNS.map((p) => [patWeak(p.k), p.k]).filter((x) => x[0] >= 0.5 && (S.patOn || {})[x[1]]).sort((a, b) => b[0] - a[0])[0];
+  if (wp) pickPat(wp[1], 2, [...used], 0).forEach((id) => add(id, 'fill')); // 자주 틀리는 문형의 다른 문장
   const ws = weakSkill();
   if (ws && ws.k !== 'reply') shuffle(learnedIds()).filter((id) => !used.has(id)).slice(0, 12).forEach((id) => {
     const t = ws.v[3].find((x) => typesFor(CARDS[id]).includes(x));
@@ -338,14 +436,14 @@ function startTutor() {
 function openTutor() {
   const rows = skillRows(), weak = weakIds(5), cf = confusions(3), cq = conquered().slice(-6);
   const recent = (S.miss || []).slice(-15).reverse().filter((m) => getCard(m.id));
-  const TY = { listen: '듣기', klisten: '듣기', tlisten: '시간 듣기', price: '금액 듣기', meaning: '뜻', pron: '읽기', kread: '글자 읽기', tread: '시간 읽기', reverse: '뜻→일본어', kpick: '소리→글자', build: '조립', speak: '말하기', reply: '대답' };
+  const TY = { listen: '듣기', klisten: '듣기', tlisten: '시간 듣기', price: '금액 듣기', meaning: '뜻', pron: '읽기', kread: '글자 읽기', tread: '시간 읽기', reverse: '뜻→일본어', kpick: '소리→글자', build: '조립', fill: '문형', speak: '말하기', reply: '대답' };
   openTool('🧑‍🏫 튜터', `
     <div class="tu-tips">${tutorTips().map((t) => `<p>${esc(t)}</p>`).join('')}</div>
     <button class="big-btn" id="tuGo">🎯 맞춤 수업 시작</button>
     ${rows.length ? `<div class="sec-title">영역별 정답률 <small>(최근 40문제)</small></div>
     <div class="tu-skills">${rows.map((r) => { const p = Math.round(okRate(r.h) * 100); return `<div class="tu-skill"><span>${r.v[0]} ${r.v[1]}</span><div class="mini-bar"><i class="${p < 70 ? 'low' : ''}" style="width:${p}%"></i></div><b>${p}%</b></div>`; }).join('')}</div>` : ''}
     ${weak.length ? `<div class="sec-title">자주 틀리는 것</div>${weak.map((id) => { const h = S.hist[id], m = lastMiss(id), pk = m && pickTxt(m);
-      return tutorLine(getCard(id), `<div class="tu-note">최근 ${h.length}번 중 ${[...h].filter((v) => v === '0').length}번 틀림${pk ? ` · ${m.ty === 'reply' ? '대답을 ' : ''}${esc(pk)}(으)로 착각` : m && m.v ? ` · 들린 말: ${esc(m.v)}` : ''}</div>`); }).join('')}` : ''}
+      return tutorLine(getCard(id), `<div class="tu-note">최근 ${h.length}번 중 ${[...h].filter((v) => v === '0').length}번 틀림${pk ? ` · ${m.ty === 'reply' ? '대답을 ' : ''}${esc(pk)}(으)로 착각` : m && m.v ? ` · ${m.ty === 'fill' ? '고른 끝말' : '들린 말'}: ${esc(m.v)}` : ''}</div>`); }).join('')}` : ''}
     ${cf.length ? `<div class="sec-title">헷갈리는 짝</div>${cf.map(([a, b, n]) => `<div class="tu-pair"><div class="tu-vs">${n}번 헷갈림</div>${tutorLine(getCard(a))}${tutorLine(getCard(b))}</div>`).join('')}` : ''}
     ${cq.length ? `<div class="sec-title">극복한 것 ✓ <small>(최근 3번 연속 정답)</small></div><div class="tr-chips">${cq.map((id) => `<span class="chip on jp">${esc(label(getCard(id)))}</span>`).join('')}</div>` : ''}
     ${recent.length ? `<div class="sec-title">최근 틀린 기록</div><div class="tu-log">${recent.map((m) => { const c = getCard(m.id), pk = pickTxt(m);
