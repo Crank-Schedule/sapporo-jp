@@ -217,20 +217,38 @@ function startClerkQuiz() {
   const pick = () => fillItems(pickClerk(10), 10);
   startQuiz({ title: '점원 말 알아듣기', items: pick(), regen: () => ({ items: pick() }) });
 }
+/* 매일 꼭 나오는 문장: 핵심 두 개는 그날 첫 시험에 반드시, 나머지는 오래 안 나온 것부터 돌아가며 */
+const dailyOn = (id) => (S.dailyOn || {})[id];
+const dailyDone = () => Object.values(CARDS).filter((c) => c.core).every((c) => dailyOn(c.id) === todayStr());
+function pickDaily(n) {
+  const t = todayStr();
+  const score = (id) => {
+    const on = dailyOn(id), k = Number(id.slice(2)) / 100;
+    return on === t ? 100 + Math.random() : CARDS[id].core ? k : 10 - (on ? Math.min(8, dayDiff(on, t)) : 9) + k;
+  };
+  return weakest(Object.keys(CARDS).filter((id) => CARDS[id].daily), score, n);
+}
+const dailyItems = () => pickDaily(3).map((id) => makeItem(id));
+function startDaily() {
+  const pick = () => shuffle([...fillItems(pickDaily(4), 7), { id: 'r:sauce:0', type: 'reply' }, { id: 'r:sauce:1', type: 'reply' }]);
+  startQuiz({ title: '매일 꼭 · 소스 빼기', items: pick(), regen: () => ({ items: pick() }) });
+}
 function startMix() {
   const build = () => {
     // 밀린 복습이 많으면 새 단어 대신 복습으로 채운다
-    const due = dueTop(dueIds().length > 20 ? 11 : 7);
+    const plain = (id) => !CARDS[id].daily;
+    const due = dueTop(dueIds().length > 20 ? 11 : 7, plain);
     const fresh = (list, n) => list.filter((id) => !ids.includes(id)).slice(0, Math.max(0, n));
     const ids = [...due];
-    ids.push(...fresh(shuffle(learnedIds()), 7 - ids.length));
-    ids.push(...fresh(pickClerk(34, 1), Math.min(2, 10 - ids.length)));
+    ids.push(...fresh(shuffle(learnedIds().filter(plain)), 7 - ids.length));
+    ids.push(...fresh(pickClerk(40, 1).filter(plain), Math.min(2, 10 - ids.length)));
     ids.push(...fresh(pickMenu(48, 1), 10 - ids.length));
     const script = S.kanaScript || 'h';
     ids.push(...pickKana(Object.values(kanaCards()).filter((c) => c.script === script && c.set === 'basic'), 13 - ids.length, 3));
     const nums = S.numSeen ? [...priceItems(S.priceLevel || 'easy', 1), ...timeItems(1)] : []; // 숫자 읽는 법을 본 뒤부터
     const reps = pickReply(2, 1); // 점원 질문에 대답하기
-    return { items: [...fillItems(ids, 15 - nums.length - reps.length), ...nums, ...reps] };
+    const must = dailyItems();
+    return { items: [...fillItems(ids, 15 - nums.length - reps.length - must.length), ...nums, ...reps, ...must] };
   };
   startQuiz(Object.assign({ title: QUIET[quietKey()].mix, regen: build }, build()));
 }

@@ -855,7 +855,7 @@ main { flex: 1; overflow: hidden; position: relative; }
 
 /* ── 튜터 ── */
 .test-big.tutor { border-color: var(--accent); }
-@media (min-width: 800px) { #view-test .test-big.tutor, #view-test .test-big[data-t=reply] { grid-column: 1 / -1; } }
+@media (min-width: 800px) { #view-test .test-big.tutor, #view-test .test-big.wide, #view-test .test-big[data-t=reply] { grid-column: 1 / -1; } }
 .tu-tips { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
 .tu-tips p { margin: 0; font-size: 14px; line-height: 1.55; }
 .tu-tips p:first-child { font-weight: 700; }

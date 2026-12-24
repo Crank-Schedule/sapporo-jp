@@ -49,6 +49,10 @@ CLERK.forEach((c, i) => {
   const id = `c-${i}`;
   CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: true, cat: '점원 말', drill: true, reply: c[4] };
 });
+DAILY.forEach((c, i) => {
+  const id = `d-${i}`;
+  CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: c[4] === 'c', cat: '🚫 소스 빼기', daily: true, core: i < DAILY_CORE, reply: c[5] };
+});
 CHEAT_EXTRA.forEach((c, i) => {
   const id = `x-${i}`;
   CARDS[id] = { id, jp: c[0], kana: c[1], pron: c[2], mean: c[3], clerk: false, cat: c[4], extra: true };
@@ -547,13 +551,13 @@ function startDayQuiz(day) {
 function dayQuizArgs(day) {
   const d = dayById(day);
   const ids = (S.session && S.session.key === sessionKey(day) && S.session.ids) || deckIds(day);
-  const pickExtra = () => dueTop(5, (id) => !ids.includes(id));
+  const pickExtra = () => dueTop(5, (id) => !ids.includes(id) && !CARDS[id].daily);
   // Day 5(가격) 이후로는 매일 금액 듣기 2문제를 섞는다
   const prices = () => (day >= 5 ? priceItems(day >= 12 ? 'mid' : 'easy', 2) : []);
   return {
     title: `Day ${day} 시험`, day,
-    ids, perCard: d.review ? 1 : 2, extra: pickExtra(), extraItems: prices(),
-    regen: () => ({ extra: pickExtra(), extraItems: prices() }),
+    ids, perCard: d.review ? 1 : 2, extra: pickExtra(), extraItems: [...prices(), ...dailyItems()],
+    regen: () => ({ extra: pickExtra(), extraItems: [...prices(), ...dailyItems()] }),
     onFinish: () => { if (!S.completed[day]) S.completed[day] = todayStr(); save(); },
   };
 }
@@ -591,6 +595,7 @@ function renderDone() {
       <h3>Day ${day} 완료!</h3>
       <p>🔥 연속 ${streakCount()}일 · 오늘 ${todayXp()} XP<br>${allDone ? '28일 과정 끝! 테스트 탭과 3초 모의고사로 유지하세요.' : `다음은 Day ${next} · ${dayById(next).title}`}</p>
       ${plan}
+      ${dailyDone() ? '' : '<button class="big-btn" id="doneDailyBtn">🚫 매일 꼭 · 소스 빼기</button>'}
       ${!allDone && next !== day ? `<button class="big-btn ${due && !(pc && pc.more) ? 'ghost' : ''}" id="nextDayBtn">Day ${next} 하기</button>` : ''}
       ${due ? `<button class="big-btn ${pc && pc.more ? 'ghost' : ''}" id="doneDueBtn">🔁 복습 ${Math.min(due, 15)}개 하기</button>` : ''}
       <div class="row-btns"><button class="big-btn ghost" id="quizAgainBtn">📝 시험 다시</button><button class="big-btn ghost" id="redoBtn">🃏 카드 다시</button></div>
@@ -606,6 +611,7 @@ function renderDone() {
   const nb = $('#nextDayBtn');
   if (nb) nb.onclick = () => selectDay(next);
   if ($('#resumeBtn')) $('#resumeBtn').onclick = resumeQuiz;
+  if ($('#doneDailyBtn')) $('#doneDailyBtn').onclick = startDaily;
   if ($('#doneDueBtn')) $('#doneDueBtn').onclick = $('#dueBtn').onclick;
   const qb = $('#quizBtn') || $('#quizAgainBtn');
   if (qb) qb.onclick = () => startDayQuiz(day);
@@ -675,7 +681,7 @@ const PICK_POOL = [['izakaya', '一人です'], ['izakaya', '予約していま�
   ['jingis', '二人前ください'], ['jingis', '焼き方を教えてください'], ['kaikei', '別々でお願いします'], ['kaikei', 'カードで払います'],
   ['conbini', '袋をください'], ['conbini', '持っていません'], ['station', '札幌駅まで'], ['station', 'トイレはどこですか'],
   ['shop', '見ているだけです'], ['shop', 'パスポートです']];
-const PICK_AVOID = { order: ['jingis'], jingis: ['order'], kaikei: ['conbini', 'shop'], conbini: ['kaikei'], hotel: ['izakaya', 'conbini', 'shop'], cafe: ['order', 'jingis', 'conbini', 'kaikei'], taxi: ['station', 'kaikei', 'conbini'], station: ['shop'], shop: ['station', 'conbini', 'kaikei'] };
+const PICK_AVOID = { sauce: ['order', 'jingis', 'conbini'], order: ['jingis'], jingis: ['order'], kaikei: ['conbini', 'shop'], conbini: ['kaikei'], hotel: ['izakaya', 'conbini', 'shop'], cafe: ['order', 'jingis', 'conbini', 'kaikei'], taxi: ['station', 'kaikei', 'conbini'], station: ['shop'], shop: ['station', 'conbini', 'kaikei'] };
 function pickAnswers(t) {
   const scene = ROLEPLAY.find((s) => s.turns.includes(t)).id;
   const skip = [scene, ...(PICK_AVOID[scene] || [])];
@@ -862,7 +868,7 @@ function renderRoleResult() {
 }
 
 /* ───────────── 치트키 사전 ───────────── */
-const CATS = ['전체', '⭐ 즐겨찾기', '점원 말', '기본', '식당', '메뉴판', '이동', '편의점', '쇼핑', '숙소', '긴급'];
+const CATS = ['전체', '⭐ 즐겨찾기', '🚫 소스 빼기', '점원 말', '기본', '식당', '메뉴판', '이동', '편의점', '쇼핑', '숙소', '긴급'];
 let cheatCat = '전체';
 function renderCheat() {
   renderTravelBox();

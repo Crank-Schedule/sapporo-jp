@@ -209,6 +209,7 @@ function pickReply(n, newMax = 1) {
 const SKILL_OF = { listen: 'listen', klisten: 'listen', tlisten: 'listen', price: 'listen', meaning: 'read', pron: 'read', kread: 'read', tread: 'read',
   reverse: 'recall', kpick: 'recall', build: 'build', speak: 'speak', reply: 'reply' };
 function logAnswer(it, c, ok, picked) {
+  if (c.daily) S.dailyOn = Object.assign({}, S.dailyOn, { [c.id]: todayStr() });
   const sk = SKILL_OF[it.type];
   if (!sk) return;
   S.skill = S.skill || {}; S.skill[sk] = ((S.skill[sk] || '') + (ok ? 1 : 0)).slice(-40);
@@ -735,6 +736,9 @@ function renderTest() {
       <button class="test-big tutor" data-t="tutor">
         <span class="tb-ico">🧑‍🏫</span><span><b>튜터 · 내 약점 수업</b><small>${esc(tutorTips()[0])}</small></span>
       </button>
+      <button class="test-big wide" data-t="daily">
+        <span class="tb-ico">🚫</span><span><b>매일 꼭 · 소스 빼기 ${dailyDone() ? '✓' : ''}</b><small>${dailyDone() ? '오늘 했어요. 또 해도 돼요' : '오늘 아직 안 했어요'} · 마요네즈·머스타드 빼 달라고 말하고 대답 알아듣기</small></span>
+      </button>
       <button class="test-big primary" data-t="mix">
         <span class="tb-ico">▶️</span><span><b>${QUIET[quietKey()].mix} · 15문제</b><small>배운 말을 섞어서 내요. 새 말은 카드로 먼저 보여 주고 물어봐요. 끝나면 '새 문제로 또'</small></span>
       </button>
@@ -767,6 +771,7 @@ function renderTest() {
   const go = (title, pick, extra = {}) => startQuiz(Object.assign({ title, regen: () => ({ ids: pick() }), ids: pick() }, extra));
   view.querySelector('[data-t=mix]').onclick = startMix;
   view.querySelector('[data-t=hf]').onclick = openHandsFree;
+  view.querySelector('[data-t=daily]').onclick = startDaily;
   view.querySelector('[data-t=tutor]').onclick = openTutor;
   view.querySelector('[data-t=reply]').onclick = startReplyQuiz;
   if (half) view.querySelector('[data-t=resume]').onclick = resumeQuiz;
