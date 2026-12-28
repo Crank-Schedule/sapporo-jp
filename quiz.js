@@ -215,7 +215,7 @@ function logAnswer(it, c, ok, picked) {
   if (!sk) return;
   S.skill = S.skill || {}; S.skill[sk] = ((S.skill[sk] || '') + (ok ? 1 : 0)).slice(-40);
   // 문장별 정답은 하루에 한 번만 센다. 방금 답을 보고 다시 맞힌 것은 익힌 것이 아니라서, 서로 다른 날 3번 맞혀야 '틀린 것'에서 빠진다
-  const again = ok && (it.retry || (S.histOk || {})[it.id] === todayStr());
+  const again = ok && (it.retry || it.hint || (S.histOk || {})[it.id] === todayStr());
   if (ok && !again) S.histOk = Object.assign(S.histOk || {}, { [it.id]: todayStr() });
   if (!it.id.startsWith('p:') && !again) { S.hist = S.hist || {}; S.hist[it.id] = ((S.hist[it.id] || '') + (ok ? 1 : 0)).slice(-8); }
   if (ok) return;
@@ -261,6 +261,37 @@ async function sayPat(p, alive, rate) {
   }
 }
 const patExHtml = (p, n = p.ex.length) => p.ex.slice(0, n).map((e, i) => `<div class="pat-ex"><div class="jp">${patHl({ pat: p.k }, e[1])}</div><small>${esc(S.hidePron ? e[3] : `${e[2]} · ${e[3]}`)}</small></div>`).join('');
+
+/* ───────────── 낱말 풀이 · 코치 ───────────── */
+const GLOSS_MAX = Math.max(...Object.keys(GLOSS).map((k) => k.length));
+// 문장을 아는 낱말로 쪼갠다 (긴 것 먼저). います 속의 いま처럼 말 중간에 우연히 든 것은 뺀다
+function wordsOf(c) {
+  if (c.menu || c.kanaItem || c.rq || c.price || c.time) return [];
+  const out = [], k = c.kana;
+  for (let i = 0; i < k.length;) {
+    let n = Math.min(GLOSS_MAX, k.length - i);
+    while (n > 1 && !(Object.hasOwn(GLOSS, k.slice(i, i + n)) && (k.slice(i, i + n) !== 'いま' || !i))) n--;
+    if (n > 1) { const w = k.slice(i, i + n); if (!out.some((x) => x.w === w)) out.push({ w, ko: GLOSS[w][0], cue: GLOSS[w][1] || '' }); }
+    i += n;
+  }
+  return out.length === 1 && out[0].w === k && !out[0].cue ? [] : out;
+}
+// 카드에 붙는 작은 낱말 풀이. 실마리는 긴 문장에서 자리를 너무 먹지 않게 두 개까지
+function wordsHtml(c) {
+  const ws = wordsOf(c);
+  if (!ws.length) return '';
+  const cues = ws.filter((x) => x.cue).slice(0, 2);
+  return `<div class="words"><div class="w-row">${ws.map((x) => `<span><b class="jp">${esc(x.w)}</b> ${esc(x.ko)}</span>`).join('')}</div>${cues.length ? `<div class="w-cue">💡 ${cues.map((x) => `${ws.length > 1 ? `<span class="jp">${esc(x.w)}</span>: ` : ''}${esc(x.cue)}`).join('<br>')}</div>` : ''}</div>`;
+}
+// 자주 틀리는 말을 다시 가르치는 카드: 어디서 막혔는지 → 낱말을 하나씩 눌러 듣기 → 헷갈린 말과 비교
+function coachHtml(id, c) {
+  const m = lastMiss(id), x = m && m.p && getCard(m.p), ws = wordsOf(c);
+  const why = !m ? '' : m.ty === 'speak' ? '발음에서 자주 막혔어요. 🐢로 듣고, 낱말부터 하나씩 따라 말해 보세요.'
+    : /listen$/.test(m.ty) ? '귀로 들을 때 자주 놓쳤어요. 🐢로 두 번 듣고 뜻을 떠올려 보세요.'
+      : m.ty === 'build' || m.ty === 'fill' ? '순서와 끝말에서 막혔어요. 끝말을 먼저 정하고 앞을 채워 보세요.' : '';
+  const vs = x && x.id !== id && !c.rq ? `<div class="co-vs"><small>이 말과 헷갈렸어요</small><div><b class="jp">${esc(label(x))}</b> ${esc(x.kanaItem ? x.pron : x.mean)}</div><div class="me"><b class="jp">${esc(label(c))}</b> ${esc(c.kanaItem ? c.pron : c.mean)}</div></div>` : '';
+  return `<div class="coach">${why ? `<p>${why}</p>` : ''}${ws.length ? `<div class="co-words">${ws.map((w) => `<button data-word="${esc(w.w)}"><span><b class="jp">${esc(w.w)}</b> ${esc(w.ko)}</span>${w.cue ? `<small>${esc(w.cue)}</small>` : ''}</button>`).join('')}</div>` : ''}${vs}</div>`;
+}
 
 /* ───────────── 문제 만들기 ───────────── */
 // 시험용 뜻: 괄호 속 힌트(예: "(~쿠다사이)")는 정답을 흘리니 뺀다
@@ -324,26 +355,33 @@ function makeItem(id, avoid) {
   return { id, type: ts[Math.floor(Math.random() * ts.length)] };
 }
 
+// 아직 덜 외운 말은 보고 고르는 쉬운 문제부터. 떠올려서 만드는 문제는 그 뒤에
+const EASY = ['meaning', 'listen', 'kread', 'klisten', 'tread', 'reply', 'price'];
+const isRaw = (id) => !!CARDS[id] && !((S.srs[id] || {}).box >= 1);
+function easyItem(id, avoid) {
+  const ts = typesFor(getCard(id)).filter((t) => EASY.includes(t)), other = ts.filter((t) => t !== avoid);
+  return ts.length ? { id, type: sample(other.length ? other : ts) } : makeItem(id, avoid);
+}
+
 /* ───────────── 효과음 · 진동 ───────────── */
 let actx = null;
 const FX_MS = 480; // 효과음이 끝난 뒤에 정답 음성을 튼다
-// 정답 = 밝게 올라가는 '딩동댕', 오답 = 낮게 두 번 '뿌뿌'. 폰 스피커에서도 들리게 배음을 섞는다
+// 정답 = 밝게 올라가는 '딩동댕', 오답 = 부드럽게 내려가는 작은 '동-동'. 혼나는 느낌이 들지 않게 작고 둥근 소리만 쓴다
 function fxTone(ctx, ok, t) {
-  const out = ctx.createGain(); out.gain.value = ok ? 0.85 : 0.9; out.connect(ctx.destination);
-  const notes = ok ? [[784, 0, 0.16], [1047, 0.1, 0.18], [1568, 0.2, 0.32]] : [[208, 0, 0.16], [156, 0.2, 0.28]];
-  notes.forEach(([f, at, len]) => (ok ? [['sine', 1, 0.8], ['triangle', 2, 0.2]] : [['sawtooth', 1, 0.6], ['square', 2, 0.4]]).forEach(([type, mul, vol]) => {
+  const out = ctx.createGain(); out.gain.value = ok ? 0.7 : 0.3; out.connect(ctx.destination);
+  const notes = ok ? [[784, 0, 0.16], [1047, 0.1, 0.18], [1568, 0.2, 0.32]] : [[523, 0, 0.2], [440, 0.14, 0.32]];
+  notes.forEach(([f, at, len]) => [['sine', 1, 0.8], ok ? ['triangle', 2, 0.2] : ['sine', 2, 0.08]].forEach(([type, mul, vol]) => {
     const o = ctx.createOscillator(), g = ctx.createGain(), s = t + at;
     o.type = type; o.frequency.value = f * mul;
     g.gain.setValueAtTime(0.0001, s);
-    g.gain.exponentialRampToValueAtTime(vol, s + 0.012);
-    if (!ok) g.gain.setValueAtTime(vol, s + len * 0.6);
+    g.gain.exponentialRampToValueAtTime(vol, s + (ok ? 0.012 : 0.03));
     g.gain.exponentialRampToValueAtTime(0.0001, s + len);
     o.connect(g).connect(out); o.start(s); o.stop(s + len + 0.02);
   }));
 }
 const fxOn = () => S.sound !== false && !noListen();
 function feedbackFx(ok) {
-  if (navigator.vibrate) navigator.vibrate(ok ? 25 : [40, 60, 40]);
+  if (navigator.vibrate) navigator.vibrate(ok ? 25 : 15);
   if (!fxOn()) return;
   try {
     if (!actx || actx.state === 'closed') actx = new (window.AudioContext || window.webkitAudioContext)();
@@ -355,22 +393,30 @@ function feedbackFx(ok) {
 
 /* ───────────── 시험 진행 ───────────── */
 let Q = null;
+const COMFORT = ['괜찮아요, 정답은', '아까워요, 정답은', '다시 보면 돼요. 정답은'];
 const PRAISE = ['정답!', '좋아요!', '완벽해요!', '그거예요!', 'すごい!', 'いいね!'];
 
 function startQuiz(args) {
   const { ids = [], perCard = 1, extra = [] } = args;
   let items = (args.items || []).slice();
-  ids.forEach((id) => { const a = makeItem(id); items.push(a); if (perCard > 1) items.push(makeItem(id, a.type)); });
-  extra.forEach((id) => items.push(makeItem(id)));
+  ids.forEach((id) => {
+    const a = isRaw(id) ? easyItem(id) : makeItem(id);
+    items.push(a);
+    if (perCard > 1) items.push(Object.assign(makeItem(id, a.type), { late: true }));
+  });
+  extra.forEach((id) => items.push(isRaw(id) ? easyItem(id) : makeItem(id)));
+  // 방금 새로 배운 말을 한 번만 물을 때는 쉬운 형식으로 (문형 빈칸은 그대로)
   (args.extraItems || []).forEach((it) => items.push(it));
-  items = shuffle(items);
+  items = items.map((it) => (isNew(it.id) && CARDS[it.id] && it.type !== 'fill' ? Object.assign(easyItem(it.id), it.late && { late: true }) : it));
+  // 같은 말의 두 번째(어려운) 문제는 뒤쪽으로 보낸다
+  items = items.map((it) => [Math.random() + (it.late ? 0.6 : 0), it]).sort((a, b) => a[0] - b[0]).map(([, { late, ...it }]) => it);
   // 처음 보는 말은 문제로 내기 전에 카드로 먼저 보여 준다
   const fresh0 = [...new Set([...ids, ...extra, ...items.map((it) => it.id)])].filter(isNew);
   // 오늘의 문형은 이미 배웠어도 그날 처음엔 설명 카드를 다시 보여 주고, 바로 뒤에 그 문형의 새 예문을 붙인다
   const rules = (args.pats || []).filter((k) => (S.patOn || {})[k] !== todayStr());
   const mine = (k) => fresh0.filter((id) => id.startsWith(`g-${k}-`));
   const lead = rules.flatMap((k) => [`g:${k}`, ...mine(k)]);
-  const fresh = [...lead, ...fresh0.filter((id) => !lead.includes(id))];
+  const fresh = fresh0.filter((id) => !lead.includes(id));
   for (let i = 1; i < items.length; i++) {           // 같은 문장 연달아 나오지 않게
     if (items[i].id === items[i - 1].id) {
       const j = items.findIndex((x, k) => k > i && x.id !== items[i].id && (!items[k + 1] || items[k + 1].id !== items[i].id));
@@ -378,7 +424,19 @@ function startQuiz(args) {
     }
   }
   if (!items.length) return toast('시험 볼 문장이 없어요');
-  Q = { args, items: [...fresh.map((id) => ({ id, type: 'teach' })), ...items], total: items.length, taught: new Set(), done: 0, i: 0, firstOk: 0, wrongIds: new Set(), seen: new Set(), before: new Set(), combo: 0, bestCombo: 0, xp: 0, start: Date.now() };
+  const total = items.length;
+  // 새 말은 한꺼번에 몰아서 보여 주지 않고, 제 문제가 나오기 두 문제 앞에서 하나씩 보여 준다
+  const before = (id, card) => items.splice(Math.max(0, items.findIndex((it) => it.id === id && it.type !== 'teach') - 2), 0, card);
+  // 한 번 묻고 끝나면 잊으니, 새 말 세 개까지는 조금 뒤에 한 번 더 (점수에는 안 들어간다)
+  fresh.filter((id) => CARDS[id] && items.filter((it) => it.id === id).length === 1).slice(0, 3).forEach((id) => {
+    const i = items.findIndex((it) => it.id === id), at = Math.min(items.length, i + 6);
+    if (at - i > 2) items.splice(at, 0, Object.assign(easyItem(id, items[i].type), { drill: true }));
+  });
+  fresh.forEach((id) => before(id, { id, type: 'teach' }));
+  // 자주 틀리는 말은 묻기 전에 먼저 다시 가르친다
+  const hard = [...new Set(items.filter((it) => it.type !== 'teach').map((it) => it.id))].filter((id) => !isNew(id) && tutorMiss(id) >= 2).sort((a, b) => tutorMiss(b) - tutorMiss(a)).slice(0, args.coach || 2);
+  hard.forEach((id) => before(id, { id, type: 'teach', coach: true }));
+  Q = { args, items: [...lead.map((id) => ({ id, type: 'teach' })), ...items], total, taught: new Set(), hinted: new Set(), done: 0, i: 0, firstOk: 0, wrongIds: new Set(), seen: new Set(), before: new Set(), combo: 0, bestCombo: 0, xp: 0, start: Date.now() };
   openQuiz();
 }
 function openQuiz() {
@@ -403,7 +461,7 @@ function resumeQuiz() {
   const r = resumable();
   if (!r) return;
   const args = r.day ? dayQuizArgs(r.day) : { title: r.title, mode: r.mode };
-  Q = { args, items: r.items.map((it) => ({ ...it })), total: r.total, taught: new Set(), done: r.done, i: 0, firstOk: r.firstOk, wrongIds: new Set(), seen: new Set(), before: new Set(r.wrong),
+  Q = { args, items: r.items.map((it) => ({ ...it })), total: r.total, taught: new Set(), hinted: new Set(), done: r.done, i: 0, firstOk: r.firstOk, wrongIds: new Set(), seen: new Set(), before: new Set(r.wrong),
     combo: 0, bestCombo: r.best, xp: 0, start: Date.now() - r.sec * 1000 };
   openQuiz();
 }
@@ -431,7 +489,7 @@ function renderQ() {
   let it = Q.items[Q.i];
   // 시험 도중 말하기·듣기를 끄면 남은 문제도 다른 형식으로 바꾼다
   if ((noListen() && /listen$/.test(it.type)) || (it.type === 'speak' && !canSpeakQ())) {
-    it = Q.items[Q.i] = Object.assign(makeItem(it.id, it.type), { retry: it.retry });
+    it = Q.items[Q.i] = Object.assign(makeItem(it.id, it.type), { retry: it.retry, drill: it.drill });
   }
   const c = getCard(it.id);
   Q.answered = false; Q.sel = []; Q.tries = 0;
@@ -444,32 +502,30 @@ function renderQ() {
   let opts = null, answer = null, autoSay = false;
 
   if (it.type === 'teach' && c.rule) {
-    const n = Q.items.filter((x) => x.type === 'teach').length, p = c.rule;
-    h += `<div class="q-label">🧱 오늘의 기본 문형 <small>(${Q.i + 1}/${n} · 다 보면 문제가 나와요)</small></div>
+    const p = c.rule;
+    h += `<div class="q-label">🧱 오늘의 기본 문형 <small>(조금 뒤에 문제로 나와요)</small></div>
       <div class="q-prompt q-teach"><div class="pat-form jp">${esc(p.form)}</div><div class="teach-pron">${esc(p.pron)}</div>
       <div class="q-ko">${esc(p.mean)}</div><div class="pat-en">${esc(p.en)}</div>
       <div class="pat-exs">${patExHtml(p, 3)}</div><p class="tr-desc">${esc(p.tip)}</p>
       <div class="q-audios">${promptAudio(c)}</div></div>`;
-    foot.innerHTML = `<button class="big-btn" id="qTeach">${Q.i + 1 < n ? '다음' : '문제 풀기'}</button>`;
+    foot.innerHTML = `<button class="big-btn" id="qTeach">${(Q.items[Q.i + 1] || {}).type === 'teach' ? '다음' : '문제 풀기'}</button>`;
     autoSay = true;
   } else if (it.type === 'teach' && c.rq) {
-    const n = Q.items.filter((x) => x.type === 'teach').length;
-    h += `<div class="q-label">🆕 새로 배우기 <small>(${Q.i + 1}/${n} · 다 보면 문제가 나와요)</small></div>
+    h += `<div class="q-label">${it.coach ? '🧑‍🏫 다시 배우기' : '🆕 새로 배우기'} <small>(조금 뒤에 문제로 나와요)</small></div>
       <div class="q-prompt q-teach"><div class="teach-kind">${c.scene.icon} ${esc(c.scene.name)} · 👂 점원이 이렇게 물어요</div>
       <div class="q-kana jp">${esc(c.kana)}</div><div class="q-ko">${esc(c.mean)}</div>
       <div class="q-audios">${promptAudio(c)}</div>
       <div class="teach-reply">💬 이렇게 대답해요<br>${c.ok.slice(0, 3).map((o) => `<span class="jp">${esc(o[1])}</span> · ${esc(o[2])}${ansMean(o) ? ` (${esc(ansMean(o))})` : ''}`).join('<br>')}</div></div>`;
-    foot.innerHTML = `<button class="big-btn" id="qTeach">${Q.i + 1 < n ? '다음' : '문제 풀기'}</button>`;
+    foot.innerHTML = `<button class="big-btn" id="qTeach">${(Q.items[Q.i + 1] || {}).type === 'teach' ? '다음' : '문제 풀기'}</button>`;
     autoSay = true;
   } else if (it.type === 'teach') {
-    const n = Q.items.filter((x) => x.type === 'teach').length;
-    h += `<div class="q-label">🆕 새로 배우기 <small>(${Q.i + 1}/${n} · 다 보면 문제가 나와요)</small></div>
+    h += `<div class="q-label">${it.coach ? '🧑‍🏫 다시 배우기' : '🆕 새로 배우기'} <small>(조금 뒤에 문제로 나와요)</small></div>
       <div class="q-prompt q-teach"><div class="teach-kind">${c.kanaItem ? (c.script === 'h' ? '히라가나' : '가타카나') : c.menu ? '📋 메뉴판·간판' : c.clerk ? '👂 점원이 하는 말' : '🗣️ 내가 하는 말'}</div>
       ${c.kanaItem ? `<div class="q-char jp">${esc(c.jp)}</div>` : `<div class="q-kana jp">${patHl(c, c.jp)}</div>${c.jp !== c.kana ? `<div class="q-jp jp">${patHl(c, c.kana)}</div>` : ''}`}
-      <div class="teach-pron">${esc(c.pron)}</div>${c.kanaItem ? '' : `<div class="q-ko">${esc(c.mean)}</div>`}${patNote(c)}
+      <div class="teach-pron">${esc(c.pron)}</div>${c.kanaItem ? '' : `<div class="q-ko">${esc(c.mean)}</div>`}${patNote(c)}${it.coach ? '' : wordsHtml(c)}
       ${c.reply ? `<div class="teach-reply">💬 대답: <span class="jp">${esc(c.reply[0])}</span><br>${esc(c.reply[1])} · ${esc(c.reply[2])}</div>` : ''}
-      <div class="q-audios">${promptAudio(c)}</div></div>`;
-    foot.innerHTML = `<button class="big-btn" id="qTeach">${Q.i + 1 < n ? '다음' : '문제 풀기'}</button>`;
+      <div class="q-audios">${promptAudio(c)}</div></div>${it.coach ? coachHtml(it.id, c) : ''}`;
+    foot.innerHTML = `<button class="big-btn" id="qTeach">${(Q.items[Q.i + 1] || {}).type === 'teach' ? '다음' : '문제 풀기'}</button>`;
     autoSay = true;
   } else if (it.type === 'meaning') {
     h += `<div class="q-label">이 말의 뜻은?</div>
@@ -491,7 +547,7 @@ function renderQ() {
   } else if (it.type === 'build') {
     const ans = chunks(c.kana);
     const others = shuffle(Object.values(CARDS).filter((x) => x.id !== c.id && !x.extra && !x.menu)).sort((a, b) => taught(b.id) - taught(a.id)).flatMap((x) => chunks(x.kana))
-      .filter((t, k, a) => !ans.includes(t) && a.indexOf(t) === k).slice(0, 2);
+      .filter((t, k, a) => !ans.includes(t) && a.indexOf(t) === k).slice(0, isRaw(c.id) ? 0 : 2);
     Q.bank = shuffle([...ans, ...others]); Q.ans = ans.join('');
     h += `<div class="q-label">문장을 완성하세요</div>
       <div class="q-prompt"><div class="q-ko">${esc(qm(c))}</div></div>
@@ -540,11 +596,14 @@ function renderQ() {
       <div class="q-opts">${r.opts.map((o) => `<button class="q-opt jp reply-opt" data-o="${esc(o[0])}">${esc(o[1])}${S.hidePron ? '' : `<small>${esc(o[2])}</small>`}</button>`).join('')}</div>`;
     answer = c.ok.map((o) => o[0]); opts = []; autoSay = true;
   } else if (it.type === 'speak') {
-    h += `<div class="q-label">일본어로 말해 보세요</div>
+    // 아직 덜 외웠거나 자주 틀리는 말은 떠올리기 대신 보고 따라 말하기로
+    const follow = isRaw(c.id) || tutorMiss(c.id) >= 2;
+    h += `<div class="q-label">${follow ? '보고 따라 말해 보세요' : '일본어로 말해 보세요'}</div>
       <div class="q-prompt"><div class="q-ko">${esc(qm(c))}</div>
-      <button class="chip" id="qHint">힌트 보기</button><div class="q-kana jp hidden" id="qHintText">${esc(c.kana)}</div></div>
-      <button class="mic-big" id="qMic">🎤</button><div class="result" id="qSpeakRes">눌러서 말하기</div>`;
+      ${follow ? '' : '<button class="chip" id="qHint">힌트 보기</button>'}<div class="q-kana jp ${follow ? '' : 'hidden'}" id="qHintText">${esc(c.kana)}<div class="teach-pron">${esc(c.pron)}</div></div></div>
+      <div class="mic-row">${noListen() ? '' : '<button class="q-audio" id="qModel">🐢 듣기</button>'}<button class="mic-big" id="qMic" aria-label="말하기">🎤</button>${noListen() ? '' : '<span></span>'}</div><div class="result" id="qSpeakRes">눌러서 말하기</div>`;
     foot.innerHTML = '<button class="big-btn ghost" id="qSkipSpeak">지금은 말할 수 없어요 (15분)</button>';
+    autoSay = follow;
   }
 
   if (/listen$/.test(it.type)) foot.innerHTML = '<button class="big-btn ghost" id="qSkipListen">지금은 들을 수 없어요 (15분)</button>';
@@ -553,6 +612,7 @@ function renderQ() {
   const body = $('#qBody');
   body.innerHTML = h;
   body.scrollTop = 0;
+  if (!['teach', 'speak', 'price'].includes(it.type)) addHelp(it, c, [].concat(answer || []));
 
   let sayNo = 0; // 듣기를 다시 누르면 앞의 예문 읽기는 멈춘다
   const say = (rate) => {
@@ -562,6 +622,7 @@ function renderQ() {
   };
   body.querySelectorAll('[data-say]').forEach((b) => (b.onclick = () => say(rateOf(c))));
   body.querySelectorAll('[data-slow]').forEach((b) => (b.onclick = () => say(Math.max(0.5, S.ttsRate - 0.3))));
+  body.querySelectorAll('[data-word]').forEach((b) => (b.onclick = () => { if (!noListen()) speak(b.dataset.word, Math.max(0.5, S.ttsRate - 0.2), who); }));
   if ($('#qTeach')) $('#qTeach').onclick = () => {
     Q.taught.add(it.id);
     if (c.rule) { hush(); S.patOn = Object.assign({}, S.patOn, { [c.rule.k]: todayStr() }); save(); }
@@ -607,30 +668,53 @@ function renderQ() {
   }
 
   if (it.type === 'speak') {
-    $('#qHint').onclick = (e) => { e.target.classList.add('hidden'); $('#qHintText').classList.remove('hidden'); };
     $('#qSkipSpeak').onclick = () => {
       S.speakOffUntil = Date.now() + 15 * 60 * 1000; save();
       renderQ();
     };
-    const mic = $('#qMic'), res = $('#qSpeakRes');
+    const mic = $('#qMic'), res = $('#qSpeakRes'), here = () => Q && Q.items[Q.i] === it && !Q.answered;
+    let prev = null, all = [];
+    const showWords = () => { if ($('#qHint')) $('#qHint').classList.add('hidden'); $('#qHintText').classList.remove('hidden'); };
+    if ($('#qModel')) $('#qModel').onclick = () => { stopListen(); showWords(); speak(ttsText(c), Math.max(0.5, S.ttsRate - 0.3), who); };
     mic.onclick = async () => {
       if (Q.answered) return;
       if (mic.classList.contains('rec')) return stopListen();
       hush(); mic.classList.add('rec'); res.textContent = '듣고 있어요…';
       try {
-        const heard = await listen();
-        if (!Q || Q.items[Q.i] !== it || Q.answered) return; // 듣는 사이 다음 문제로 넘어감
+        const heard = await listen({ onText: (t) => { if (here()) res.textContent = t; } });
+        if (!here()) return; // 듣는 사이 다음 문제로 넘어감
         mic.classList.remove('rec');
-        if (!heard.length) { res.innerHTML = '<span class="ng">못 들었어요. 다시 눌러 주세요</span>'; return; }
-        const g = grade(heard, [[c.jp, c.kana]]);
-        const pct = Math.round(g.score * 100);
-        if (g.score >= PASS) { res.innerHTML = `<span class="ok">${esc(g.heard)} · ${pct}%</span>`; showResult(true); return; }
-        Q.tries++;
-        if (Q.tries >= 2) { res.innerHTML = `<span class="ng">${esc(g.heard)} · ${pct}%</span>`; showResult(false, g.heard); }
-        else res.innerHTML = `<span class="ng">${esc(g.heard)} · ${pct}% — 한 번 더!</span>`;
+        if (!heard.length) { res.textContent = '못 들었어요. 폰을 가까이 대고 다시 눌러 주세요'; return; }
+        const g = prev = gradeSaid(heard, [[c.jp, c.kana]], prev);
+        logSaid(c.kana, g, g.score >= PASS ? 1 : 0); save();
+        if (g.score >= PASS) { res.innerHTML = `<span class="ok">✅ ${esc(g.heard)}</span>`; showResult(true); return; }
+        // 폰이 잘못 들은 것일 수 있으니 저절로 틀린 것으로 하지 않는다. 어디가 안 들렸는지 보여 주고 다시 말하게 한다
+        all.push(...heard); showWords();
+        res.innerHTML = saidHtml(g);
+        foot.innerHTML = '<div class="row-btns"><button class="big-btn ghost" id="qGiveUp">모르겠어요</button><button class="big-btn ghost" id="qMine">🙆 맞게 말했어요</button></div>';
+        $('#qGiveUp').onclick = () => { stopListen(); if (here()) showResult(false, g.heard); };
+        $('#qMine').onclick = () => { if (!here()) return; stopListen(); rememberSaid(c.kana, all); logSaid(c.kana, g, 2); showResult(true); };
       } catch (e) { mic.classList.remove('rec'); res.innerHTML = `<span class="ng">${esc(speechErr(e))}</span>`; }
     };
   }
+}
+
+// 💡 힌트: 고르기는 보기 두 개를 지우고, 조립은 발음을 보여 준다. 한 번 더 누르면 정답을 알려 준다
+function addHelp(it, c, right) {
+  const b = document.createElement('button');
+  b.className = 'chip q-help'; b.id = 'qHelp'; b.textContent = '💡 힌트';
+  $('#qBody .q-label').append(b);
+  b.onclick = () => {
+    if (Q.answered) return;
+    if (it.hint) {
+      document.querySelectorAll('#qBody .q-opt').forEach((x) => { if (right.includes(x.dataset.o)) x.classList.add('right'); });
+      return showResult(false);
+    }
+    it.hint = true; Q.hinted.add(it.id);
+    b.textContent = '정답 보기';
+    if (it.type === 'build') $('#qBody .q-prompt').insertAdjacentHTML('beforeend', `<div class="teach-pron">${esc(c.pron)}</div>`);
+    else shuffle([...document.querySelectorAll('#qBody .q-opt')].filter((x) => !right.includes(x.dataset.o))).slice(0, 2).forEach((x) => { x.classList.add('gone'); x.disabled = true; });
+  };
 }
 
 // 틀렸을 때 내가 고른 것이 사실은 어느 문장(글자·시간·질문)이었는지
@@ -674,17 +758,22 @@ function showResult(ok, picked) {
   if (ok) {
     if (!it.drill) Q.done++;
     Q.combo++; Q.bestCombo = Math.max(Q.bestCombo, Q.combo);
-    gain = it.retry ? 5 : 10;
-    if (!it.retry) Q.firstOk++;
+    gain = it.retry || it.drill || it.hint ? 5 : 10;
+    if (!it.retry && !it.drill && !it.hint) Q.firstOk++;
     if (Q.combo % 5 === 0) gain += 5;
     Q.xp += gain;
   } else {
     Q.combo = 0; Q.wrongIds.add(it.id);
     // 다른 형식(금액은 새 숫자)으로 다시: 잊기 전에 몇 문제 뒤에 한 번(drill), 마지막에 한 번 더
     const again = (type) => Object.assign(c.price ? { id: newPriceId(c.level), type: 'price' } : makeItem(it.id, type), { retry: true });
-    const soon = again(it.type);
+    // 두 번째는 쉬운 형식으로 다시 익히고, 마지막에 다른 형식으로 확인한다
+    const soon = c.price ? again() : Object.assign(easyItem(it.id, it.type), { retry: true });
     const at = [4, 5, 6].map((k) => Q.i + k).find((k) => k < Q.items.length && Q.items[k].id !== it.id && Q.items[k - 1].id !== it.id);
     if (at) Q.items.splice(at, 0, Object.assign(soon, { drill: true }));
+    if (!c.price && !c.time && tutorMiss(it.id) >= 2 && !Q.items.some((x) => x.coach && x.id === it.id)) { // 자주 틀리는 말이면 다시 묻기 전에 풀어서 가르친다
+      if (at) Q.items.splice(at, 0, { id: it.id, type: 'teach', coach: true });
+      else Q.items.push({ id: it.id, type: 'teach', coach: true });
+    }
     if (!it.drill) {
       let end = Q.items.length; // 같은 문장이 맨 끝에 이미 있으면 사이를 띄운다
       while (end > Q.i + 2 && (Q.items[end - 1].id === it.id || (Q.items[end] && Q.items[end].id === it.id))) end--;
@@ -698,26 +787,28 @@ function showResult(ok, picked) {
   foot.className = `q-foot ${ok ? 'is-ok' : 'is-ng'}`;
   foot.innerHTML = `
     <div class="fb">
-      <div class="fb-title">${ok ? `✅ ${PRAISE[Math.floor(Math.random() * PRAISE.length)]} <small>+${gain} XP${Q.combo >= 5 && Q.combo % 5 === 0 ? ' 콤보 보너스!' : ''}</small>` : '❌ 정답은'}</div>
+      <div class="fb-title">${ok ? `✅ ${PRAISE[Math.floor(Math.random() * PRAISE.length)]} <small>+${gain} XP${Q.combo >= 5 && Q.combo % 5 === 0 ? ' 콤보 보너스!' : ''}</small>` : sample(COMFORT)}</div>
       ${c.rq ? `<div class="fb-kana jp">${esc(Q.rRight[1])}</div>
       <div class="fb-sub">${esc([Q.rRight[2], ansMean(Q.rRight)].filter(Boolean).join(' · '))}</div>
       <div class="fb-sub">질문: <span class="jp">${esc(c.kana)}</span> = ${esc(c.mean)}</div>
       ${c.ok.length > 1 ? `<div class="fb-sub">이렇게도 OK: <span class="jp">${esc(c.ok.filter((o) => o !== Q.rRight).slice(0, 2).map((o) => o[1]).join(' / '))}</span></div>` : ''}` : `
       <div class="fb-kana jp">${esc(c.menu ? `${c.jp}（${c.kana}）` : c.price ? `${c.mean} · ${c.kana}` : '') || patHl(c, c.kana)}</div>
       <div class="fb-sub">${esc(c.kanaItem ? `${c.pron} · ${c.script === 'h' ? '히라가나' : '가타카나'}` : [c.pron, c.price ? '' : c.mean].filter(Boolean).join(' · '))}</div>
-      ${patNote(c)}`}${c.reply ? `<div class="fb-sub">💬 대답: <span class="jp">${esc(c.reply[0])}</span> · ${esc(c.reply[1])}</div>` : ''}
+      ${patNote(c)}${ok ? '' : wordsHtml(c)}`}${c.reply ? `<div class="fb-sub">💬 대답: <span class="jp">${esc(c.reply[0])}</span> · ${esc(c.reply[1])}</div>` : ''}
       ${note ? `<div class="fb-pick">👆 내가 고른 것: <span class="jp">${esc(note)}</span></div>` : ''}
     </div>
     <button class="big-btn ${ok ? 'got' : 'again-solid'}" id="qNext">계속</button>`;
   const sayAfter = c.rq ? Q.rRight[0] : ttsText(c); // 대답 문제는 맞는 대답을 들려준다
   if (!noListen()) setTimeout(() => { if (Q === run && Q.answered && Q.items[Q.i] === it) speak(sayAfter, S.ttsRate, Q.who); }, fxOn() ? FX_MS : 0);
   $('#qNext').onclick = () => { Q.i++; renderQ(); };
-  $('#qNext').focus();
+  $('#qNext').focus({ preventScroll: true });
+  const good = $('#qBody .q-opt.right'); // 아래 정답 칸이 커져서 맞는 보기가 가려지지 않게
+  if (good) good.scrollIntoView({ block: 'nearest' });
 }
 
 // 푼 문제의 결과를 기록한다. 중간에 그만둬도 푼 만큼은 남는다
 // 이어서 푸는 시험에서, 앞부분에 틀렸던 문제를 다시 맞힌 것은 새로 맞힌 것으로 치지 않는다
-const quizIds = () => [...Q.seen].filter((id) => Q.wrongIds.has(id) || !Q.before.has(id));
+const quizIds = () => [...Q.seen].filter((id) => Q.wrongIds.has(id) || !Q.before.has(id)).filter((id) => Q.wrongIds.has(id) || !Q.hinted.has(id)); // 힌트를 보고 맞힌 것은 복습 단계를 올리지 않는다
 function saveQuiz() {
   applyQuiz({ ids: quizIds(), wrong: [...Q.wrongIds], xp: Q.xp, mode: Q.args.mode });
   Q.saved = true;

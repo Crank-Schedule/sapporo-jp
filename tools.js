@@ -2,8 +2,8 @@
 // 글자 트레이너 · 메뉴판 · 금액 듣기 · 여행 모드 도구
 // quiz.js 다음, app.js 앞에 로드된다. 함수만 정의하고 실행은 app.js에서.
 
-const APP_CACHE = 'sapporo-jp-v6'; // sw.js의 CACHE와 같게 유지
-const APP_FILES = ['./', 'index.html', 'styles.css', 'data.js', 'voices.js', 'quiz.js', 'tools.js', 'app.js', 'manifest.webmanifest'];
+const APP_CACHE = 'sapporo-jp-v7'; // sw.js의 CACHE와 같게 유지
+const APP_FILES = ['./', 'index.html', 'styles.css', 'data.js', 'voices.js', 'yomi.js', 'speech.js', 'quiz.js', 'tools.js', 'app.js', 'manifest.webmanifest'];
 
 /* ───────────── 공용 도구 화면 ───────────── */
 function openTool(title, html, bind) {
@@ -359,7 +359,7 @@ const SKILLS = {
   read: ['👀', '읽기', '글자 읽기에서 자주 막혀요. 글자 트레이너로 헷갈리는 글자부터 잡으면 문장도 빨리 읽혀요.', ['meaning', 'pron']],
   recall: ['💭', '뜻 → 일본어', '뜻을 보고 일본어를 떠올리는 게 약해요. 학습 카드에서 "답 가리고 떠올리기"로 먼저 입으로 말해 보세요.', ['reverse']],
   build: ['🧩', '문장 만들기', '문장 조립이 약해요. 끝말(です·ください·ますか)을 먼저 놓고 앞을 채우면 쉬워요. 🧱 기본 문형에서 끝말만 모아 연습할 수 있어요.', ['build', 'fill']],
-  speak: ['🗣️', '말하기', '말하기가 잘 안 알아들려요. 🐢 천천히로 듣고 바로 또박또박, 조금 크게 따라 해 보세요.', ['speak']],
+  speak: ['🗣️', '말하기', '폰이 말을 잘 못 알아들어요. 🐢로 듣고, 끊지 말고 이어서 따라 해 보세요. 맞게 말했다면 아래에서 고칠 수 있어요.', ['speak']],
   reply: ['💬', '대답하기', '점원 질문에 대답하기가 약해요. 질문의 핵심 단어(何名様·袋·温め·お支払い)만 잡아도 대답이 정해져요.', []],
 };
 const okRate = (h) => (h && h.length ? [...h].filter((x) => x === '1').length / h.length : null);
@@ -431,7 +431,29 @@ function startTutor() {
   const items = tutorItems();
   if (items.length < 3) return toast('맞춤 수업을 만들 기록이 아직 적어요');
   closeTool();
-  startQuiz({ title: '튜터 맞춤 수업', items, regen: () => ({ items: tutorItems() }) });
+  startQuiz({ title: '튜터 맞춤 수업', coach: 4, items, regen: () => ({ items: tutorItems() }) });
+}
+// 말하기 기록: 폰이 뭐라고 들었는지 보여 주고, 잘못 들은 것은 '맞게 말했어요'로 고친다
+function saidRows() {
+  const last = new Map();
+  (S.said || []).forEach((x) => last.set(x.k, x));
+  const rows = [...last.values()].filter((x) => x.ok === 0 && !x.h.some((h) => saidOk(x.k, h))).slice(-6).reverse();
+  if (!(S.said || []).length) return '';
+  return `<div class="sec-title">🗣️ 폰이 잘못 알아들은 말</div>${rows.length ? `<p class="tr-desc">제대로 말했는데 안 됐다면 눌러 주세요. 다음부터 그렇게 들려도 통과돼요.</p>${rows.map((x) => `<div class="tu-row"><div><div class="tu-jp jp">${esc(x.k)}</div><div class="tu-sub">들린 말: <span class="jp">${esc(x.h[0] || '')}</span></div></div><button class="chip" data-mine="${esc(x.k)}">🙆 맞아요</button></div>`).join('')}` : '<p class="tr-desc">요즘은 다 잘 알아들었어요 👏</p>'}
+    <button class="big-btn ghost" id="saidCopy">📋 발음 기록 복사</button>`;
+}
+function bindSaid(body) {
+  body.querySelectorAll('[data-mine]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.mine;
+    rememberSaid(k, (S.said || []).filter((x) => x.k === k && x.ok === 0).flatMap((x) => x.h));
+    const c = Object.values(CARDS).find((x) => x.kana === k && (S.miss || []).some((m) => m.id === x.id && m.ty === 'speak'));
+    if (c) { S.miss.splice(S.miss.findLastIndex((m) => m.id === c.id && m.ty === 'speak'), 1); forgive(c.id); }
+    save(); b.disabled = true; b.textContent = '✓ 기억함';
+  }));
+  if ($('#saidCopy')) $('#saidCopy').onclick = async () => {
+    const text = (S.said || []).map((x) => `${x.t} ${['✗', '○', '△내가 맞다고 함'][x.ok]} ${x.k} ← ${x.h.join(' / ')} (${x.s})`).join('\n');
+    try { await navigator.clipboard.writeText(text); toast('복사했어요. 붙여넣어 보내면 돼요'); } catch { toast('복사가 막혀 있어요'); }
+  };
 }
 function openTutor() {
   const rows = skillRows(), weak = weakIds(5), cf = confusions(3), cq = conquered().slice(-6);
@@ -446,9 +468,11 @@ function openTutor() {
       return tutorLine(getCard(id), `<div class="tu-note">최근 ${h.length}번 중 ${[...h].filter((v) => v === '0').length}번 틀림${pk ? ` · ${m.ty === 'reply' ? '대답을 ' : ''}${esc(pk)}(으)로 착각` : m && m.v ? ` · ${m.ty === 'fill' ? '고른 끝말' : '들린 말'}: ${esc(m.v)}` : ''}</div>`); }).join('')}` : ''}
     ${cf.length ? `<div class="sec-title">헷갈리는 짝</div>${cf.map(([a, b, n]) => `<div class="tu-pair"><div class="tu-vs">${n}번 헷갈림</div>${tutorLine(getCard(a))}${tutorLine(getCard(b))}</div>`).join('')}` : ''}
     ${cq.length ? `<div class="sec-title">극복한 것 ✓ <small>(최근 3번 연속 정답)</small></div><div class="tr-chips">${cq.map((id) => `<span class="chip on jp">${esc(label(getCard(id)))}</span>`).join('')}</div>` : ''}
+    ${saidRows()}
     ${recent.length ? `<div class="sec-title">최근 틀린 기록</div><div class="tu-log">${recent.map((m) => { const c = getCard(m.id), pk = pickTxt(m);
       return `<div><small>${m.t.slice(5).replace('-', '/')} · ${TY[m.ty] || ''}</small> <span class="jp">${esc(c.price ? c.mean : label(c))}</span>${pk ? ` ← <span class="jp">${esc(pk)}</span> 고름` : m.v ? ` ← ${esc(m.v)}${m.ty === 'speak' ? '(으)로 들림' : ''}` : ''}</div>`; }).join('')}</div>` : ''}`, (body) => {
     $('#tuGo').onclick = startTutor;
+    bindSaid(body);
     body.querySelectorAll('[data-tsay]').forEach((b) => (b.onclick = () => { const c = getCard(b.dataset.tsay); speak(ttsText(c), rateOf(c)); }));
   });
 }

@@ -893,3 +893,84 @@ main { flex: 1; overflow: hidden; position: relative; }
 .pat-row i { flex: none; font-style: normal; font-size: 13px; color: var(--muted); }
 .tool-body > .tu-row + .tu-row { margin-top: 0; }
 .q-foot .row-btns > :only-child { grid-column: 1 / -1; }
+
+/* ── 외우기 · 코치 · 말하기 ── */
+.dots { font-size: 11px; letter-spacing: 1px; color: var(--accent); }
+.words { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.w-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.w-row > span { background: var(--surface-2); border-radius: 10px; padding: 5px 10px; font-size: 13px; line-height: 1.4; text-align: center; word-break: keep-all; }
+.w-cue { font-size: 13px; line-height: 1.5; color: var(--muted); text-align: center; word-break: keep-all; }
+.card-fit[class*='ask-'] .words { display: none; }
+.q-foot .words { align-items: flex-start; margin-top: 8px; }
+.q-foot .w-row { justify-content: flex-start; }
+.q-foot .w-cue { text-align: left; }
+.coach { display: flex; flex-direction: column; gap: 10px; }
+.coach p { margin: 0; font-size: 14px; line-height: 1.5; text-align: center; word-break: keep-all; }
+.co-words { display: grid; gap: 8px; }
+.co-words button { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; font-size: 15px; text-align: left; line-height: 1.4; }
+.co-words button > span::before { content: '🔊 '; font-size: 13px; }
+.co-words small { display: block; font-size: 13px; color: var(--muted); margin-top: 2px; }
+.co-vs { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px; font-size: 14px; line-height: 1.5; display: grid; gap: 4px; }
+.co-vs small { color: var(--muted); }
+.co-vs .me { color: var(--accent); }
+.q-label { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.q-help { margin-left: auto; font-weight: 400; }
+.q-opt.gone { opacity: .3; }
+.mic-row { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; }
+.mic-row > .mic-big:only-child { grid-column: 2; }
+.said { display: flex; flex-direction: column; gap: 6px; align-items: center; font-size: 15px; line-height: 1.45; }
+.said small { font-size: 13px; color: var(--muted); word-break: keep-all; }
+.said-kana { font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+.said-kana i { font-style: normal; }
+.said-kana .hit { color: var(--good); }
+.said-kana .off { color: var(--clerk); border-bottom: 2px dotted; }
+#rpMine { margin-top: 8px; }
+/* 틀렸을 때 화면이 빨갛게 번쩍이지 않게 차분한 색으로 */
+.q-foot.is-ng { background: color-mix(in srgb, var(--clerk) 12%, var(--bg)); border-color: var(--clerk); }
+.is-ng .fb-title { color: var(--clerk); }
+.is-ng .big-btn.again-solid { background: var(--clerk); color: #1c1200; }
+[data-theme=light] .is-ng .big-btn.again-solid { color: #fff; }
+.fb-pick { border-top-color: color-mix(in srgb, var(--clerk) 35%, transparent); }
+.q-opt.wrongpick { border-color: var(--clerk); background: color-mix(in srgb, var(--clerk) 15%, var(--surface)); }
+/* 정답 설명이 길어도 문제 화면을 다 밀어내지 않게 */
+.fb { max-height: 44dvh; overflow-y: auto; }
+
+/* ── 깨지던 화면 정리 ── */
+/* 말하기 결과가 뜨면 풀이를 접어 글자가 쪼그라들지 않게 */
+.card:has(.result:not(:empty)) :is(.words, .pat-note, .c-jp) { display: none; }
+/* 폴드 펼친 화면: 카드 버튼을 한 줄로 눌러 글자 자리를 넓힌다 */
+@media (min-width: 560px) and (max-height: 900px) {
+  .tool { flex-direction: row; justify-content: center; gap: 8px; padding: 11px 0; }
+  .card { padding: 16px 20px; }
+  .card-fit { gap: 7px; }
+  .c-pron { min-height: 0; }
+  .card-fit .pat-note { margin-top: 0; }
+}
+.card-body { margin: 8px 0; }
+/* 시험 위 막대: 콤보가 없을 때 오른쪽만 비지 않게 */
+.q-combo:empty { display: none; }
+/* 정답 칸 색은 화면 끝까지 */
+.q-foot.is-ok, .q-foot.is-ng { box-shadow: 0 0 0 100vmax var(--foot); clip-path: inset(0 -100vmax); background: var(--foot); }
+.q-foot.is-ok { --foot: color-mix(in srgb, var(--good) 16%, var(--bg)); }
+.q-foot.is-ng { --foot: color-mix(in srgb, var(--clerk) 12%, var(--bg)); }
+.q-foot .w-row > span { background: var(--surface); }
+#qNext:focus { outline: none; }
+.q-label { min-height: 34px; }
+.q-help { height: 34px; padding-top: 0; padding-bottom: 0; }
+.fb-sub, .fb-pick, .pat-note, .tr-desc { word-break: keep-all; overflow-wrap: anywhere; }
+.q-body > *, .tool-body > * { flex: none; }
+.card:has(.said) .c-kana { display: none; } /* 채점 결과에 같은 문장이 색으로 나온다 */
+[data-lite='1'] .w-cue, :is([data-lite='2'], [data-lite='3']) .words, [data-lite='3'] :is(.pat-note, .c-jp) { display: none; }
+@media (max-height: 700px) {
+  .card .said { gap: 3px; }
+  .card .said-kana { font-size: 18px; }
+}
+/* 펼친 화면에서 키가 낮으면(주소창·분할 화면) 날짜를 한 줄로 */
+@media (min-width: 560px) and (max-width: 799px) and (max-height: 720px) {
+  .day-strip { display: flex; }
+  .day-chip { width: 44px; }
+  .wk-goal { display: none; }
+}
+.role { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.card-right { flex: none; }
+.q-foot.is-ok, .q-foot.is-ng { border-color: transparent; }

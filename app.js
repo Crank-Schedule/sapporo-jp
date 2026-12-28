@@ -224,18 +224,23 @@ function speak(text, rate = S.ttsRate, who = someone()) {
 
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
-function listen({ onSpeechStart, onReady } = {}) {
+function listen({ onSpeechStart, onReady, onText } = {}) {
   return new Promise((res, rej) => {
     if (!SR) return rej(new Error('nosupport'));
     if (rec) try { rec.abort(); } catch {}
     const r = rec = new SR();
-    r.lang = 'ja-JP'; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
+    r.lang = 'ja-JP'; r.interimResults = true; r.maxAlternatives = 5; r.continuous = false;
     let got = null;
     const done = () => { clearTimeout(limit); if (rec === r) rec = null; };
     const limit = setTimeout(() => { try { r.abort(); } catch {} done(); res(got || []); }, 15000);
     r.onstart = () => onReady && onReady();
     r.onspeechstart = () => onSpeechStart && onSpeechStart();
-    r.onresult = (e) => { got = Array.from(e.results[0]).map((a) => a.transcript); };
+    // 말이 여러 토막으로 오면 이어 붙이고, 확정 전에 끊긴 폰에서는 마지막 중간 결과라도 쓴다
+    r.onresult = (e) => {
+      const rs = Array.from(e.results), whole = rs.map((x) => x[0].transcript).join('');
+      got = [...new Set([whole, ...rs.filter((x) => x.isFinal).flatMap((x) => Array.from(x).map((a) => a.transcript))])].filter((x) => x.trim());
+      if (onText && whole) onText(whole);
+    };
     r.onerror = (e) => { if (e.error !== 'aborted' && e.error !== 'no-speech') { done(); rej(new Error(e.error)); } };
     r.onend = () => { done(); res(got || []); };
     try { r.start(); } catch (e) { done(); rej(e); }
@@ -262,33 +267,11 @@ function norm(s) {
     .replace(/[\s、。，．,.!?！？「」・/~〜-]/g, '')
     .toLowerCase();
 }
-function lev(a, b) {
-  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
-  let prev = Array.from({ length: n + 1 }, (_, j) => j);
-  for (let i = 1; i <= m; i++) {
-    const cur = [i];
-    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = cur;
-  }
-  return prev[n];
-}
-function similarity(a, b) { a = norm(a); b = norm(b); const L = Math.max(a.length, b.length) || 1; return 1 - lev(a, b) / L; }
 // 개수·인원은 한 글자만 달라도 뜻이 달라지므로 따로 비교한다 (一つ ≠ 二つ)
 const NUM_WORDS = { ひとり: '一', ひとつ: '一', いちにん: '一', ふたり: '二', ふたつ: '二', ににん: '二', さんにん: '三', みっつ: '三', さんばん: '三', よにん: '四', ごにん: '五' };
 const NUM_RE = new RegExp(Object.keys(NUM_WORDS).join('|') + '|[一二三四五六七八九十百千万]', 'g');
 const numKey = (s) => (norm(s).match(NUM_RE) || []).map((x) => NUM_WORDS[x] || x).join('');
-// targets: [[jp, kana], ...]  heard: [문자열...]
-function grade(heard, targets) {
-  let best = { score: 0, heard: heard[0] || '', target: targets[0] };
-  heard.forEach((h) => targets.forEach((t) => t.slice(0, 2).forEach((form) => {
-    let s = similarity(h, form);
-    const a = numKey(h), b = numKey(form);
-    if (a && b && a !== b) s = Math.min(s, 0.5);
-    if (s > best.score) best = { score: s, heard: h, target: t };
-  })));
-  return best;
-}
-const PASS = 0.8;
+// 채점(grade)은 speech.js
 function speechErr(e) {
   if (e.message === 'nosupport') return '이 브라우저는 음성 인식을 지원하지 않아요 (안드로이드 크롬 권장)';
   if (e.message === 'service-not-allowed' || e.message === 'language-not-supported') return '이 브라우저에서는 일본어 음성 인식이 막혀 있어요. 크롬으로 열면 될 수 있어요';
@@ -316,7 +299,7 @@ function renderTop() {
   $('#xpChip').textContent = xp >= DAILY_GOAL ? `🎯 ${xp}` : `⚡ ${xp}/${DAILY_GOAL}`;
   $('#xpChip').classList.toggle('goal', xp >= DAILY_GOAL);
   const s = S.session;
-  const total = s ? s.total : 0, done = s ? s.total - s.queue.length : 0;
+  const total = s ? s.total : 0, done = s ? sessionDone() : 0;
   $('#progressFill').style.width = total ? `${(done / total) * 100}%` : (S.completed[S.selDay] ? '100%' : '0');
   $('#progressText').textContent = total ? `${done}/${total}` : (S.completed[S.selDay] ? '완료' : '');
 }
@@ -327,9 +310,15 @@ function ensureSession(day) {
   const key = sessionKey(day);
   if (S.session && S.session.key === key) return;
   const ids = day === 'wrong' ? shuffle(S.wrong) : deckIds(day);
-  S.session = { key, ids: ids.slice(), queue: ids, total: ids.length };
+  // 처음 배우는 카드는 세 번 만난다: 보고 듣기 → 일본어 보고 뜻 떠올리기 → 뜻 보고 일본어 떠올리기
+  const need = {};
+  if (day !== 'wrong') ids.filter((id) => !taught(id)).forEach((id) => { need[id] = S.recall === false ? 2 : 3; });
+  S.session = { key, ids: ids.slice(), queue: ids, need, step: {}, total: ids.reduce((n, id) => n + (need[id] || 1), 0) };
   save();
 }
+const needOf = (id) => (S.session && S.session.need && S.session.need[id]) || 1;
+const stepOf = (id) => (S.session && S.session.step && S.session.step[id]) || 0;
+const sessionDone = () => S.session.total - S.session.queue.reduce((n, id) => n + needOf(id) - stepOf(id), 0);
 
 function renderDayStrip() {
   const cur = currentDay();
@@ -371,7 +360,7 @@ function renderLearn() {
   if (isWrong && !S.wrong.length) { S.session = null; renderEmpty('오답 노트가 비어 있어요', '카드를 왼쪽으로 넘기면 여기에 모여요.'); return; }
   ensureSession(S.selDay);
   const s = S.session;
-  $('#deckSub').textContent = d && d.review ? `랜덤 ${s.total}장 · 카드 →암기 / ←다시` : `${s.total}장 · 오른쪽=암기, 왼쪽=다시 보기`;
+  $('#deckSub').textContent = d && d.review ? `랜덤 ${s.ids.length}장 · 카드 →암기 / ←다시` : Object.keys(s.need || {}).length ? `${s.ids.length}장 · 새 말은 세 번씩 나와요` : `${s.ids.length}장 · 오른쪽=암기, 왼쪽=다시 보기`;
   renderTop();
   renderStack();
 }
@@ -386,14 +375,18 @@ function renderEmpty(title, msg) {
 
 let lastSwipe = null; // 잘못 넘긴 카드 한 장 되돌리기용
 // 한 번 배운 카드는 답을 가린다. 내가 할 말은 뜻만 보고 일본어를, 듣는 말·메뉴는 일본어만 보고 뜻을 떠올린다
-const askOf = (c) => (S.recall === false || !taught(c.id) ? '' : c.clerk || c.menu ? 'ask-mean' : 'ask-jp');
+const askOf = (c) => {
+  if (S.recall === false || !taught(c.id)) return '';
+  if (needOf(c.id) > 1 && stepOf(c.id) < 2) return stepOf(c.id) ? 'ask-mean' : ''; // 처음 배우는 날: 보기 → 뜻 → 일본어
+  return c.clerk || c.menu ? 'ask-mean' : 'ask-jp';
+};
 function cardHTML(c, idx, total) {
   const pronMasked = S.hidePron, ask = askOf(c);
   const peek = (on, text) => (ask === on ? `<button class="peek" data-act="peek"><b>${text}</b><small>탭해서 확인</small></button>` : '');
   return `
     <div class="card-top">
       <span class="role ${c.clerk ? 'c' : ''}">${c.menu ? '📋 메뉴판·간판' : c.clerk ? '👂 점원이 하는 말' : '🗣️ 내가 하는 말'}</span>
-      <span class="card-right">${lastSwipe ? '<button class="undo" data-act="undo">↩ 되돌리기</button>' : ''}<span class="card-num">${idx}/${total}</span></span>
+      <span class="card-right">${lastSwipe ? '<button class="undo" data-act="undo">↩ 되돌리기</button>' : ''}${needOf(c.id) > 1 ? `<span class="dots" aria-label="${stepOf(c.id) + 1}번째">${'●'.repeat(stepOf(c.id) + 1)}${'○'.repeat(Math.max(0, needOf(c.id) - stepOf(c.id) - 1))}</span>` : ''}<span class="card-num">${idx}/${total}</span></span>
     </div>
     <div class="card-body"><div class="card-fit ${ask}">
       <div class="c-side jp-side">${peek('ask-jp', '일본어로 뭐였죠?')}
@@ -401,6 +394,7 @@ function cardHTML(c, idx, total) {
       <div class="c-kana ${c.kana.length > 15 ? 'xlong' : c.kana.length > 10 ? 'long' : ''}">${patHl(c, c.kana)}</div>
       <div class="c-pron ${pronMasked ? 'masked' : ''}">${esc(c.pron)}</div>${c.clerk ? '' : patNote(c)}</div>
       <div class="c-side mean-side">${peek('ask-mean', '무슨 뜻이었죠?')}<div class="c-mean">${esc(c.mean)}</div>${c.clerk ? patNote(c) : ''}</div>
+      ${wordsHtml(c)}
     </div></div>
     <div class="result"></div>
     <div class="card-tools">
@@ -417,7 +411,7 @@ function renderStack() {
   stopListen();
   if (!s.queue.length) return renderDone();
   $('#swipeActions').classList.remove('hidden');
-  const done = s.total - s.queue.length;
+  const done = sessionDone();
   stack.classList.remove('flow');
   stack.innerHTML = '';
   if (s.queue[1]) {
@@ -431,6 +425,9 @@ function renderStack() {
   el.className = 'card';
   el.innerHTML = cardHTML(c, done + 1, s.total);
   stack.appendChild(el);
+  const st = needOf(c.id) > 1 ? stepOf(c.id) : -1;
+  $('#againBtn').textContent = st < 0 ? '← 다시 보기' : st ? '← 아직 헷갈려요' : '← 어려워요';
+  $('#gotBtn').textContent = st < 0 ? '암기 완료 →' : st ? '떠올랐어요 →' : '봤어요 →';
   bindCard(el, c);
   if (S.autoPlay && !noListen() && askOf(c) !== 'ask-jp') setTimeout(() => speak(ttsText(c)), 150); // 떠올리기 전에 소리로 답을 알려 주지 않는다
 }
@@ -438,8 +435,16 @@ function renderStack() {
 // 글자가 자리보다 크면(작은 화면·폰 글자 크게·채점 결과 표시) 버튼 위로 겹치지 않게 줄인다
 function fitCard(body) {
   const fit = body.firstElementChild;
+  const over = () => fit.getBoundingClientRect().height > body.clientHeight;
+  // 글자를 줄이기 전에 덜 중요한 것부터 접는다: 외우는 실마리 → 낱말 풀이 → 문형·한자
   let z = 1;
   fit.style.zoom = 1;
+  fit.dataset.lite = 0;
+  for (let k = 1; k <= 3 && over(); k++) {
+    fit.style.zoom = 0.85;
+    if (!over()) break;
+    fit.style.zoom = 1; fit.dataset.lite = k;
+  }
   while (z > 0.55 && fit.getBoundingClientRect().height > body.clientHeight) fit.style.zoom = z = Math.round((z - 0.05) * 100) / 100;
 }
 const fitWatch = new ResizeObserver((es) => es.forEach((e) => fitCard(e.target)));
@@ -467,23 +472,24 @@ function bindCard(el, c) {
     const b = lastSwipe; lastSwipe = null;
     if (!b || swiping || !S.session || S.session.key !== b.key) return renderStack();
     S.session.queue = b.queue; S.wrong = b.wrong;
+    S.session.step = b.step;
     if (b.rec) S.srs[b.id] = b.rec; else delete S.srs[b.id];
     save(); renderTop(); $('#wrongBtn').textContent = `📒 ${S.wrong.length}`; renderStack();
   };
   const mic = el.querySelector('[data-act=mic]');
+  let prev = null;
   mic.onclick = async () => {
     if (mic.classList.contains('rec')) return stopListen();
     hush();
-    mic.classList.add('rec'); res.innerHTML = '듣고 있어요… 말해 보세요';
+    mic.classList.add('rec'); res.innerHTML = '듣고 있어요… 말해 보세요'; fitCard(cardBody);
     try {
-      const heard = await listen();
-      if (!heard.length) { res.innerHTML = '<span class="ng">못 들었어요. 다시 눌러 말해 보세요</span>'; return; }
-      const g = grade(heard, [[c.jp, c.kana]]);
-      const pct = Math.round(g.score * 100);
-      feedbackFx(g.score >= PASS);
+      const heard = await listen({ onText: (t) => { res.innerHTML = `<span class="heard">${esc(t)}</span>`; } });
+      if (!heard.length) { res.innerHTML = '못 들었어요. 폰을 가까이 대고 다시 눌러 주세요'; return; }
+      const g = prev = gradeSaid(heard, [[c.jp, c.kana]], prev), ok = g.score >= PASS;
+      logSaid(c.kana, g, ok ? 1 : 0); save();
+      if (ok) feedbackFx(true);
       revealJp();
-      res.innerHTML = `인식: <span class="heard">${esc(g.heard)}</span><br>` +
-        (g.score >= PASS ? `<span class="ok">✅ ${pct}% 통과!</span>` : `<span class="ng">${pct}% — 80% 넘으면 통과</span>`);
+      res.innerHTML = ok ? `<span class="ok">✅ 잘 들렸어요!</span> <span class="heard">${esc(g.heard)}</span>` : saidHtml(g);
     } catch (e) { res.innerHTML = `<span class="ng">${esc(speechErr(e))}</span>`; }
     finally { mic.classList.remove('rec'); }
   };
@@ -532,10 +538,14 @@ function swipe(got) {
     swiping = false;
     if (!S.session || S.session.queue[0] !== id) return; // 넘기는 사이 다른 날로 이동함
     const q = S.session.queue;
-    lastSwipe = { key: S.session.key, id, queue: q.slice(), wrong: S.wrong.slice(), rec: S.srs[id] && { ...S.srs[id] } };
+    lastSwipe = { key: S.session.key, id, queue: q.slice(), wrong: S.wrong.slice(), step: { ...S.session.step }, rec: S.srs[id] && { ...S.srs[id] } };
     q.shift();
     srsSeen(id);
-    if (got) {
+    const need = needOf(id), step = stepOf(id);
+    if (need > 1 && (!got || step + 1 < need)) { // 처음 배우는 말: 다른 카드 두 장 뒤에, 마지막 확인은 맨 뒤에
+      if (got) S.session.step = Object.assign({}, S.session.step, { [id]: step + 1 });
+      q.splice(got && step ? q.length : 2, 0, id);
+    } else if (got) {
       if (S.selDay === 'wrong') S.wrong = S.wrong.filter((w) => w !== id);
     } else {
       q.push(id);                                   // 이번 세션 끝에 다시 나옴
@@ -562,15 +572,15 @@ function dayQuizArgs(day) {
   const ids = (S.session && S.session.key === sessionKey(day) && S.session.ids) || deckIds(day);
   // 요즘 틀린 것부터, 남는 자리는 복습할 때가 된 문장으로
   const pickExtra = () => {
-    const weak = focusIds(4, (id) => !ids.includes(id));
-    return [...weak, ...dueTop(5 - weak.length, (id) => !ids.includes(id) && !weak.includes(id) && !CARDS[id].daily)];
+    const weak = focusIds(3, (id) => !ids.includes(id));
+    return [...weak, ...dueTop(3 - weak.length, (id) => !ids.includes(id) && !weak.includes(id) && !CARDS[id].daily)];
   };
   const more = () => {
     const extra = pickExtra(), g = patItems([...ids, ...extra]);
     return { extra, pats: g.pats, extraItems: [...prices(), ...dailyItems(), ...g.items] };
   };
-  // Day 5(가격) 이후로는 매일 금액 듣기 2문제를 섞는다
-  const prices = () => (day >= 5 ? priceItems(day >= 12 ? 'mid' : 'easy', 2) : []);
+  // Day 5(가격) 이후로는 매일 금액 듣기를 한 문제 섞는다
+  const prices = () => (day >= 5 ? priceItems(day >= 12 ? 'mid' : 'easy', 1) : []);
   return {
     title: `Day ${day} 시험`, day,
     ids, perCard: d.review ? 1 : 2, ...more(),
@@ -620,7 +630,7 @@ function renderDone() {
     <div class="done-box">
       <div class="big">📝</div>
       <h3>카드 끝! 이제 시험</h3>
-      <p>뜻 고르기 · 듣기 · 읽기 · 문장 조립 · 말하기가<br>랜덤으로 나와요. 틀린 문제는 끝에 다시 나옵니다.<br>시험을 끝내야 Day ${day} 완료!</p>
+      <p>쉬운 문제부터 천천히 나와요.<br>막히면 💡 힌트를 눌러도 괜찮아요.<br>시험을 끝내야 Day ${day} 완료!</p>
       ${left >= 0 ? `<button class="big-btn" id="resumeBtn">⏯️ ${left ? `이어서 풀기 · ${left}문제 남음` : '시험 결과 보기'}</button>` : ''}
       <button class="big-btn ${left >= 0 ? 'ghost' : ''}" id="quizBtn">${left >= 0 ? '시험 처음부터' : `Day ${day} 시험 보기`}</button>
       <button class="big-btn ghost" id="redoBtn">카드 다시 보기</button>
@@ -831,7 +841,7 @@ async function answer(t, timed) {
     }, 1000);
   };
   let heard = [], err = null;
-  try { heard = await listen({ onReady: startCount, onSpeechStart: () => { started = true; cd.textContent = ''; } }); }
+  try { heard = await listen({ onText: (x) => { if (live()) out.textContent = x; }, onReady: startCount, onSpeechStart: () => { started = true; cd.textContent = ''; } }); }
   catch (e) { err = e; }
   if (!live()) return;
   clearInterval(countT); cd.textContent = '';
@@ -844,17 +854,28 @@ async function answer(t, timed) {
     if (run.exam) $('#hintBox').classList.remove('hidden');
     return;
   }
-  const g = grade(heard, t.ok);
+  const g = run.said = gradeSaid(heard, t.ok, run.saidOn === turn ? run.said : null);
+  run.saidOn = turn;
   const pass = g.score >= PASS;
-  feedbackFx(pass);
-  $('#meArea').innerHTML = `<div class="bubble me"><div class="b-kana">${esc(g.heard)}</div><div class="b-ko">${Math.round(g.score * 100)}% ${pass ? '통과' : ''}</div></div>`;
+  logSaid(g.target[1], g, pass ? 1 : 0); save();
+  if (pass) feedbackFx(true);
+  $('#meArea').innerHTML = `<div class="bubble me"><div class="b-kana">${esc(g.heard)}</div>${pass ? '<div class="b-ko">통과</div>' : ''}</div>`;
   roleView.querySelector('[data-ko]').classList.remove('hidden');
   if (pass) {
     out.innerHTML = `<span class="ok">✅ 통과! (${esc(g.target[1])})</span>`;
     passTurn(t);
   } else {
+    const first = run.missed !== turn;
     run.missed = turn;
-    out.innerHTML = `<span class="ng">${Math.round(g.score * 100)}% — 가장 가까운 답: ${esc(g.target[1])}</span>`;
+    out.innerHTML = `${saidHtml(g)}<button class="chip" id="rpMine">🙆 맞게 말했어요</button>`;
+    $('#rpMine').onclick = () => {
+      if (!live()) return;
+      if (first) run.missed = null; // 첫 시도를 폰이 잘못 들은 것이면 점수도 돌려준다
+      rememberSaid(g.target[1], g.raw); logSaid(g.target[1], g, 2); save();
+      feedbackFx(true);
+      out.innerHTML = '<span class="ok">✅ 기억했어요. 다음엔 바로 통과돼요</span>';
+      passTurn(t);
+    };
     $('#hintBox').classList.remove('hidden');
   }
 }
@@ -1077,6 +1098,8 @@ function rollDay() {
 applyTheme();
 initQuiz();
 restoreDraft();
+const regraded = regradeOld();
+if (regraded) { save(); toast(`발음 채점을 고쳤어요. 억울하게 틀렸던 말하기 ${regraded}개를 맞은 것으로 바꿨어요`); }
 rollDay();
 save();
 $('#toolClose').onclick = closeTool;
