@@ -1106,6 +1106,29 @@ $('#toolClose').onclick = closeTool;
 $('#toolOverlay').onclick = (e) => { if (e.target.id === 'toolOverlay') closeTool(); };
 showView(travelActive() ? 'cheat' : 'learn');
 setTimeout(loadPacks, 1500); // 첫 화면을 먼저 띄우고 받는다
+
+/* ───────────── 새 주소(집 NAS)로 이사 ───────────── */
+// 진도는 주소의 # 뒤에 실어 폰 안에서만 넘긴다 (# 뒤는 서버로 전송되지 않는다)
+const NEW_HOME = 'https://chunk.tail4db2d9.ts.net:10000/';
+function moveUrl() {
+  const bytes = new TextEncoder().encode(JSON.stringify(S));
+  let bin = ''; bytes.forEach((x) => { bin += String.fromCharCode(x); });
+  return `${NEW_HOME}#move=${btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`;
+}
+function openMove() {
+  openTool('📦 새 앱으로 이사', `
+    <div class="tu-tips"><p>${S.movedAt ? '진도를 새 앱으로 보냈어요. 이제 새 앱을 쓰세요.' : '이제 기록이 집 NAS에 쌓이는 새 앱을 써요.'}</p>
+    <p>${S.movedAt ? '아직 못 옮겼으면 다시 옮겨도 돼요.' : '버튼을 누르고 비밀번호를 넣으면 진도가 그대로 넘어가요. 그다음 새 앱을 홈 화면에 추가하세요.'}</p></div>
+    ${S.movedAt ? '<button class="big-btn" id="mvOpen">새 앱 열기</button>' : ''}
+    <button class="big-btn ${S.movedAt ? 'ghost' : ''}" id="mvGo">${S.movedAt ? '진도 다시 옮기기' : '진도 가지고 이사하기'}</button>`, () => {
+    if ($('#mvOpen')) $('#mvOpen').onclick = () => { location.href = NEW_HOME; };
+    $('#mvGo').onclick = () => { const u = moveUrl(); S.movedAt = todayStr(); save(); location.href = u; };
+  });
+}
+// 새 앱이 켜져 있을 때만, 다른 것을 하고 있지 않으면 안내한다
+fetch(NEW_HOME, { mode: 'no-cors', cache: 'no-store' }).then(() => {
+  if (!Q && !RP && $('#toolOverlay').classList.contains('hidden') && $('#settingsOverlay').classList.contains('hidden')) openMove();
+}).catch(() => {});
 window.addEventListener('online', loadPacks);
 if (navigator.connection && navigator.connection.addEventListener) navigator.connection.addEventListener('change', loadPacks);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // 저장 공간 부족 때 진도가 지워지지 않게 요청
